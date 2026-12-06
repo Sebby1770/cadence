@@ -1,9 +1,12 @@
-import { supabase } from '@/lib/supabase'
+import type { RosterAction, RosterChanges } from '@/lib/rosterWeek'
+import { pickupMessages, type PickupAction, type PickupResult } from '@/lib/pickup'
+import { getSupabase } from '@/lib/supabase'
 import { buildStarter, type Starter } from './starter'
 import type {
   Announcement,
   AppNotification,
   AuditEntry,
+  Availability,
   BadgeDef,
   ChatThread,
   Company,
@@ -28,6 +31,7 @@ export const setActiveCompany = (id: string) => {
 
 const toShift = (r: any): Shift => ({
   id: r.id,
+  copyKey: r.copy_key ?? undefined,
   date: r.date,
   start: r.start_min,
   end: r.end_min,
@@ -117,8 +121,9 @@ const toEmployee = (r: any): Employee => ({
   startedAt: r.started_at ?? '2024-01-01',
   birthday: r.birthday ?? '1996-01-01',
   bio: r.bio ?? '',
-  availability: r.availability ?? {
+  availability: {
     preferred: 30, min: 12, max: 40, windows: {}, unavailableDates: [], vacationMode: false, preferredLocationIds: [],
+    ...r.availability,
   },
 })
 
@@ -140,23 +145,23 @@ const toAudit = (r: any): AuditEntry => ({
 
 /* ---- App → row mappers (for company creation) ---- */
 
-const deptRow = (d: Department, cid: string) => ({ id: d.id, name: d.name, key: d.key, company_id: cid })
-const posRow = (p: Position, cid: string) => ({ id: p.id, name: p.name, department_id: p.departmentId, rate: p.rate, company_id: cid })
-const locRow = (l: Location, cid: string) => ({
+const deptRow = (d: Department) => ({ id: d.id, name: d.name, key: d.key })
+const posRow = (p: Position) => ({ id: p.id, name: p.name, department_id: p.departmentId, rate: p.rate })
+const locRow = (l: Location) => ({
   id: l.id, name: l.name, short: l.short, address: l.address, region: l.region,
-  map_x: l.map.x, map_y: l.map.y, color: l.color, headcount_target: l.headcountTarget, company_id: cid,
+  map_x: l.map.x, map_y: l.map.y, color: l.color, headcount_target: l.headcountTarget,
 })
-const empRow = (e: Employee, cid: string) => ({
+const empRow = (e: Employee) => ({
   id: e.id, name: e.name, first_name: e.firstName, avatar: e.avatar, img_index: e.imgIndex, role: e.role,
   position_id: e.positionId, department_id: e.departmentId, home_location_id: e.homeLocationId, email: e.email,
   phone: e.phone, skills: e.skills, certifications: e.certifications, badges: e.badges, punctuality: e.punctuality,
   streak: e.streak, hours_this_week: e.hoursThisWeek, rating: e.rating, started_at: e.startedAt, birthday: e.birthday,
-  bio: e.bio, availability: e.availability, company_id: cid,
+  bio: e.bio, availability: e.availability,
 })
-const shiftRow = (s: Shift, cid: string) => ({
+const shiftRow = (s: Shift) => ({
   id: s.id, date: s.date, start_min: s.start, end_min: s.end, employee_id: s.employeeId, position_id: s.positionId,
   department_id: s.departmentId, location_id: s.locationId, status: s.status, required_skills: s.requiredSkills,
-  note: s.note ?? null, distance_mi: s.distanceMi ?? null, break_min: s.breakMin ?? 0, company_id: cid,
+  note: s.note ?? null, distance_mi: s.distanceMi ?? null, break_min: s.breakMin ?? 0,
 })
 
 export interface OperationalData {
@@ -173,59 +178,66 @@ const log = (label: string, error: unknown) => error && console.error(`[supabase
 
 /* ---- Reads ---- */
 
+// An exact count on the first page also handles projects with a lower Data API row limit.
+async function readRows(table: string, companyId?: string, order = 'id', ascending = true) {
+  const rows: Record<string, any>[] = []
+  const supabase = getSupabase()
+  if (!supabase) return rows
+  let total = 0
+  do {
+    let query = supabase.from(table).select('*', rows.length === 0 ? { count: 'exact' } : undefined)
+    if (companyId) query = query.eq('company_id', companyId)
+    let page = query.order(order, { ascending })
+    if (order !== 'id') page = page.order('id')
+    const { data, count, error } = await page.range(rows.length, rows.length + 499)
+    if (error) throw error
+    if (!data?.length) break
+    rows.push(...data)
+    if (count !== null) total = count
+  } while (rows.length < total)
+  return rows
+}
+
 export async function fetchCompanies(): Promise<Company[]> {
-  if (!supabase) return []
-  const { data, error } = await supabase.from('companies').select('*').order('created_at', { ascending: true })
-  log('fetchCompanies', error)
-  return (data ?? []).map(toCompany)
+  return (await readRows('companies', undefined, 'created_at')).map(toCompany)
 }
 
 export async function fetchReference(companyId: string): Promise<ReferenceData | null> {
+  const supabase = getSupabase()
   if (!supabase) return null
-  const [emp, pos, dep, loc, bad] = await Promise.all([
-    supabase.from('employees').select('*').eq('company_id', companyId),
-    supabase.from('positions').select('*').eq('company_id', companyId),
-    supabase.from('departments').select('*').eq('company_id', companyId),
-    supabase.from('locations').select('*').eq('company_id', companyId),
-    supabase.from('badges').select('*').eq('company_id', companyId),
-  ])
+  const [employees, positions, departments, locations, badges] = await Promise.all(
+    ['employees', 'positions', 'departments', 'locations', 'badges'].map((table) => readRows(table, companyId)),
+  )
   return {
-    employees: (emp.data ?? []).map(toEmployee),
-    positions: (pos.data ?? []).map(toPosition),
-    departments: (dep.data ?? []).map(toDepartment),
-    locations: (loc.data ?? []).map(toLocation),
-    badges: (bad.data ?? []).map(toBadge),
+    employees: employees.map(toEmployee), positions: positions.map(toPosition), departments: departments.map(toDepartment),
+    locations: locations.map(toLocation), badges: badges.map(toBadge),
   }
 }
 
 export async function fetchOperational(companyId: string): Promise<OperationalData | null> {
+  const supabase = getSupabase()
   if (!supabase) return null
-  const c = (q: any) => q.eq('company_id', companyId)
   const [shifts, swaps, leaves, notifications, announcements, threads, messages, recognition] = await Promise.all([
-    c(supabase.from('shifts').select('*')),
-    c(supabase.from('swap_requests').select('*')).order('created_at', { ascending: false }),
-    c(supabase.from('leave_requests').select('*')).order('created_at', { ascending: false }),
-    c(supabase.from('notifications').select('*')).order('created_at', { ascending: false }),
-    c(supabase.from('announcements').select('*')).order('created_at', { ascending: false }),
-    c(supabase.from('chat_threads').select('*')),
-    c(supabase.from('chat_messages').select('*')).order('created_at', { ascending: true }),
-    c(supabase.from('recognition').select('*')).order('created_at', { ascending: false }),
+    readRows('shifts', companyId), readRows('swap_requests', companyId, 'created_at', false),
+    readRows('leave_requests', companyId, 'created_at', false), readRows('notifications', companyId, 'created_at', false),
+    readRows('announcements', companyId, 'created_at', false), readRows('chat_threads', companyId),
+    readRows('chat_messages', companyId, 'created_at'), readRows('recognition', companyId, 'created_at', false),
   ])
 
   const msgsByThread = new Map<string, any[]>()
-  for (const m of messages.data ?? []) {
+  for (const m of messages) {
     if (!msgsByThread.has(m.thread_id)) msgsByThread.set(m.thread_id, [])
     msgsByThread.get(m.thread_id)!.push(m)
   }
 
   return {
-    shifts: (shifts.data ?? []).map(toShift),
-    swaps: (swaps.data ?? []).map(toSwap),
-    leaves: (leaves.data ?? []).map(toLeave),
-    notifications: (notifications.data ?? []).map(toNotification),
-    announcements: (announcements.data ?? []).map(toAnnouncement),
-    recognition: (recognition.data ?? []).map(toRecognition),
-    threads: (threads.data ?? []).map((t: any): ChatThread => ({
+    shifts: shifts.map(toShift),
+    swaps: swaps.map(toSwap),
+    leaves: leaves.map(toLeave),
+    notifications: notifications.map(toNotification),
+    announcements: announcements.map(toAnnouncement),
+    recognition: recognition.map(toRecognition),
+    threads: threads.map((t: any): ChatThread => ({
       id: t.id,
       kind: t.kind,
       name: t.name,
@@ -237,6 +249,7 @@ export async function fetchOperational(companyId: string): Promise<OperationalDa
 }
 
 export async function fetchAudit(companyId: string): Promise<AuditEntry[]> {
+  const supabase = getSupabase()
   if (!supabase) return []
   const { data, error } = await supabase
     .from('audit_log')
@@ -244,7 +257,7 @@ export async function fetchAudit(companyId: string): Promise<AuditEntry[]> {
     .eq('company_id', companyId)
     .order('created_at', { ascending: false })
     .limit(120)
-  log('fetchAudit', error)
+  if (error) throw error
   return (data ?? []).map(toAudit)
 }
 
@@ -252,42 +265,125 @@ export async function fetchAudit(companyId: string): Promise<AuditEntry[]> {
 
 const ACCENTS = ['245 68% 60%', '22 90% 56%', '190 85% 45%', '280 65% 62%', '152 55% 45%', '356 72% 56%', '38 92% 50%']
 const slugify = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '').slice(0, 20) || 'company'
-const randCode = () => Array.from({ length: 6 }, () => 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'[Math.floor(Math.random() * 32)]).join('')
+const randomCode = (length: number) => Array.from(
+  crypto.getRandomValues(new Uint8Array(length)),
+  (byte) => 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'[byte % 32],
+).join('')
 
-/** Create a new company with a ready-to-use starter org. Returns the starter (also persisted when Supabase is on). */
-export async function createCompany(name: string, ownerName = 'You'): Promise<Starter> {
-  const base = slugify(name)
-  const cid = `c-${base}-${Math.random().toString(36).slice(2, 6)}`
-  const accent = ACCENTS[Math.abs([...cid].reduce((a, ch) => a + ch.charCodeAt(0), 0)) % ACCENTS.length]
-  const starter = buildStarter(cid, name.trim() || 'New Company', `${base}-${cid.slice(-4)}`, randCode(), accent, ownerName, new Date())
-  if (!supabase) return starter
+interface CreatedWorkspace extends Starter {
+  welcome: AppNotification
+  auditEntry: AuditEntry
+}
 
-  const { reference: ref, shifts, company } = starter
-  await supabase.from('companies').insert({
-    id: company.id, name: company.name, slug: company.slug, join_code: company.joinCode, accent: company.accent, owner_employee_id: company.ownerEmployeeId,
+export async function createCompany(name: string, ownerName = 'You'): Promise<CreatedWorkspace> {
+  const companyName = name.trim()
+  if (!companyName) throw new Error('Enter a workspace name.')
+  const slug = `${slugify(companyName)}-${randomCode(10).toLowerCase()}`
+  const cid = `c-${slug}`
+  const accent = ACCENTS[Math.abs([...cid].reduce((sum, ch) => sum + ch.charCodeAt(0), 0)) % ACCENTS.length]
+  const starter = buildStarter(cid, companyName, slug, randomCode(6), accent, ownerName, new Date())
+  const { company, reference, shifts } = starter
+  const supabase = getSupabase()
+  if (!supabase) {
+    return {
+      ...starter,
+      welcome: {
+        id: `${cid}-welcome`, kind: 'announcement', title: 'Welcome to Cadence', read: false,
+        body: `${company.name} is ready. Add your team, then build your first schedule.`, createdAt: company.createdAt,
+      },
+      auditEntry: {
+        id: `${cid}-created`, companyId: cid, actorId: company.ownerEmployeeId, action: 'company.create',
+        entity: 'company', entityId: cid, summary: `Created workspace “${company.name}”`, createdAt: company.createdAt,
+      },
+    }
+  }
+
+  const { data, error } = await supabase.rpc('provision_workspace', {
+    p_starter: {
+      company: { id: cid, name: company.name, slug, join_code: company.joinCode, accent, owner_employee_id: company.ownerEmployeeId },
+      departments: reference.departments.map(deptRow),
+      locations: reference.locations.map(locRow),
+      positions: reference.positions.map(posRow),
+      employees: reference.employees.map(empRow),
+      shifts: shifts.map(shiftRow),
+    },
   })
-  await supabase.from('departments').insert(ref.departments.map((d) => deptRow(d, cid)))
-  await supabase.from('positions').insert(ref.positions.map((p) => posRow(p, cid)))
-  await supabase.from('locations').insert(ref.locations.map((l) => locRow(l, cid)))
-  await supabase.from('employees').insert(ref.employees.map((e) => empRow(e, cid)))
-  if (shifts.length) await supabase.from('shifts').insert(shifts.map((s) => shiftRow(s, cid)))
-  return starter
+  if (error) throw error
+  return { ...starter, company: toCompany(data.company), welcome: toNotification(data.welcome), auditEntry: toAudit(data.audit) }
 }
 
 export async function joinCompany(code: string): Promise<Company | null> {
+  const supabase = getSupabase()
   if (!supabase) return null
-  const { data } = await supabase.from('companies').select('*').eq('join_code', code.trim().toUpperCase()).maybeSingle()
+  const { data, error } = await supabase.from('companies').select('*').eq('join_code', code.trim().toUpperCase()).maybeSingle()
+  if (error) throw error
   return data ? toCompany(data) : null
+}
+
+/** The database commits the shift, notification and audit entry together. */
+export async function managePickup(
+  companyId: string, shiftId: string, employeeId: string, actorId: string, action: PickupAction,
+): Promise<PickupResult> {
+  const supabase = getSupabase()
+  if (!supabase) throw new Error('Supabase is not configured')
+  const { data, error } = await supabase.rpc('manage_shift_pickup', {
+    p_company_id: companyId,
+    p_shift_id: shiftId,
+    p_employee_id: employeeId,
+    p_actor_id: actorId,
+    p_action: action,
+    p_time_zone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+  })
+  if (error) throw error
+  if (!data || (!data.shift && !data.issue)) throw new Error('Invalid shift pickup response')
+  return {
+    shift: data.shift ? toShift(data.shift) : undefined,
+    issue: data.issue ? pickupMessages[data.issue as keyof typeof pickupMessages] ?? 'The schedule has changed.' : undefined,
+    notification: data.notification ? toNotification(data.notification) : undefined,
+    audit: data.audit ? toAudit(data.audit) : undefined,
+  }
+}
+
+export async function manageRosterWeek(companyId: string, actorId: string, monday: string, action: RosterAction): Promise<RosterChanges> {
+  const client = getSupabase()
+  if (!client) throw new Error('Supabase is not configured')
+  const { data, error } = await client.rpc('manage_roster_week', {
+    p_company_id: companyId, p_actor_id: actorId, p_monday: monday, p_action: action,
+  })
+  if (error) throw error
+  if (!Array.isArray(data?.shifts)) throw new Error('Invalid roster response')
+  return {
+    shifts: data.shifts.map(toShift),
+    audit: data.audit ? toAudit(data.audit) : undefined,
+    notification: data.notification ? toNotification(data.notification) : undefined,
+  }
+}
+
+/** A single scoped update returns the saved record or fails if no employee matched. */
+export async function updateAvailability(companyId: string, employeeId: string, value: Availability): Promise<Availability> {
+  const supabase = getSupabase()
+  if (!supabase) throw new Error('Supabase is not configured')
+  const { data, error } = await supabase.from('employees')
+    .update({ availability: value })
+    .eq('company_id', companyId)
+    .eq('id', employeeId)
+    .select('availability')
+    .single()
+  if (error) throw error
+  if (!data?.availability) throw new Error('Missing employee availability')
+  return data.availability
 }
 
 /* ---- Write-through operations (fire-and-forget from the store) ---- */
 
 export const remote = {
   updateShift: async (id: string, patch: Record<string, unknown>) => {
+    const supabase = getSupabase()
     if (!supabase) return
     log('updateShift', (await supabase.from('shifts').update(patch).eq('id', id)).error)
   },
   insertSwap: async (row: SwapRequest) => {
+    const supabase = getSupabase()
     if (!supabase) return
     log('insertSwap', (await supabase.from('swap_requests').insert({
       id: row.id, shift_id: row.shiftId, from_employee_id: row.fromEmployeeId, to_employee_id: row.toEmployeeId,
@@ -295,10 +391,12 @@ export const remote = {
     })).error)
   },
   updateSwap: async (id: string, status: SwapRequest['status']) => {
+    const supabase = getSupabase()
     if (!supabase) return
     log('updateSwap', (await supabase.from('swap_requests').update({ status }).eq('id', id)).error)
   },
   insertLeave: async (row: LeaveRequest) => {
+    const supabase = getSupabase()
     if (!supabase) return
     log('insertLeave', (await supabase.from('leave_requests').insert({
       id: row.id, employee_id: row.employeeId, type: row.type, start_date: row.start, end_date: row.end,
@@ -306,36 +404,44 @@ export const remote = {
     })).error)
   },
   updateLeave: async (id: string, status: LeaveRequest['status']) => {
+    const supabase = getSupabase()
     if (!supabase) return
     log('updateLeave', (await supabase.from('leave_requests').update({ status }).eq('id', id)).error)
   },
   insertNotification: async (row: AppNotification) => {
+    const supabase = getSupabase()
     if (!supabase) return
     log('insertNotification', (await supabase.from('notifications').insert({
       id: row.id, kind: row.kind, title: row.title, body: row.body, created_at: row.createdAt, read: row.read, actor_id: row.actorId ?? null, company_id: activeCompany,
     })).error)
   },
   markRead: async (id: string) => {
+    const supabase = getSupabase()
     if (!supabase) return
     log('markRead', (await supabase.from('notifications').update({ read: true }).eq('id', id)).error)
   },
   markAllRead: async () => {
+    const supabase = getSupabase()
     if (!supabase) return
     log('markAllRead', (await supabase.from('notifications').update({ read: true }).eq('company_id', activeCompany).eq('read', false)).error)
   },
   insertMessage: async (threadId: string, msg: { id: string; senderId: string; body: string; createdAt: string }) => {
+    const supabase = getSupabase()
     if (!supabase) return
     log('insertMessage', (await supabase.from('chat_messages').insert({ id: msg.id, thread_id: threadId, sender_id: msg.senderId, body: msg.body, created_at: msg.createdAt, company_id: activeCompany })).error)
   },
   readThread: async (threadId: string) => {
+    const supabase = getSupabase()
     if (!supabase) return
     log('readThread', (await supabase.from('chat_threads').update({ unread: 0 }).eq('id', threadId)).error)
   },
   insertRecognition: async (row: Recognition) => {
+    const supabase = getSupabase()
     if (!supabase) return
     log('insertRecognition', (await supabase.from('recognition').insert({ id: row.id, from_id: row.fromId, to_id: row.toId, message: row.message, created_at: row.createdAt, reactions: row.reactions, company_id: activeCompany })).error)
   },
   writeAudit: async (row: AuditEntry) => {
+    const supabase = getSupabase()
     if (!supabase) return
     log('writeAudit', (await supabase.from('audit_log').insert({
       id: row.id, company_id: row.companyId, actor_id: row.actorId, action: row.action, entity: row.entity, entity_id: row.entityId, summary: row.summary, created_at: row.createdAt,
@@ -343,27 +449,80 @@ export const remote = {
   },
 }
 
-/** Subscribe to realtime changes for a company; calls `onChange` (debounced) on any event. */
+/** Subscribe to the active roster, with a visible-tab fallback while the channel is down. */
 export function subscribeOperational(companyId: string, onChange: () => void) {
-  const sb = supabase
+  const sb = getSupabase()
   if (!sb) return () => {}
-  let timer: ReturnType<typeof setTimeout> | null = null
-  const debounced = () => {
-    if (timer) clearTimeout(timer)
-    timer = setTimeout(onChange, 300)
+
+  let stopped = false
+  let connected = false
+  let refreshing = false
+  let queued = false
+  let timer: ReturnType<typeof setTimeout> | undefined
+  let polling: ReturnType<typeof setInterval> | undefined
+  const canRefresh = () => !stopped && !document.hidden && navigator.onLine
+
+  const requestRefresh = () => {
+    if (!canRefresh()) return
+    if (refreshing) {
+      queued = true
+      return
+    }
+    if (timer !== undefined) return
+    timer = setTimeout(async () => {
+      timer = undefined
+      if (!canRefresh()) return
+      refreshing = true
+      try {
+        await onChange()
+      } finally {
+        refreshing = false
+        if (queued) {
+          queued = false
+          requestRefresh()
+        }
+      }
+    }, 300)
   }
+
+  const updatePolling = () => {
+    if (!connected && canRefresh()) {
+      polling ??= setInterval(requestRefresh, 30_000)
+    } else {
+      clearInterval(polling)
+      polling = undefined
+    }
+  }
+  const onRecovery = () => {
+    updatePolling()
+    requestRefresh()
+  }
+  document.addEventListener('visibilitychange', onRecovery)
+  window.addEventListener('online', onRecovery)
+  window.addEventListener('offline', updatePolling)
+
   const filter = `company_id=eq.${companyId}`
   const tables = ['shifts', 'swap_requests', 'leave_requests', 'notifications', 'chat_messages', 'recognition', 'audit_log']
   const channel = sb.channel(`cadence-ops-${companyId}`)
-  // NB: call .on() without reassigning `channel` — feeding Supabase's overloaded
-  // return type back into itself in a loop makes tsc's type-checking explode.
   for (const table of tables) {
-    channel.on('postgres_changes' as any, { event: '*', schema: 'public', table, filter }, debounced)
+    channel.on('postgres_changes' as any, { event: '*', schema: 'public', table, filter }, requestRefresh)
   }
-  channel.subscribe()
+  channel.subscribe((status) => {
+    if (stopped) return
+    connected = status === 'SUBSCRIBED'
+    updatePolling()
+    if (connected) requestRefresh()
+  })
+  // Also cover a socket that never completes its initial handshake.
+  updatePolling()
 
   return () => {
-    if (timer) clearTimeout(timer)
-    sb.removeChannel(channel)
+    stopped = true
+    clearTimeout(timer)
+    clearInterval(polling)
+    document.removeEventListener('visibilitychange', onRecovery)
+    window.removeEventListener('online', onRecovery)
+    window.removeEventListener('offline', updatePolling)
+    void sb.removeChannel(channel)
   }
 }

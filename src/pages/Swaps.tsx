@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react'
+import { useSearchParams } from 'react-router-dom'
 import { motion } from 'framer-motion'
 import { Repeat2, Users, Send, Search, Check, X, ArrowRight, Inbox } from 'lucide-react'
 import { useStore } from '@/store/useStore'
@@ -26,7 +27,10 @@ export default function Swaps() {
   const approveSwap = useStore((s) => s.approveSwap)
   const declineSwap = useStore((s) => s.declineSwap)
 
-  const [tab, setTab] = useState<Tab>('offer')
+  const [params, setParams] = useSearchParams()
+  const requestedTab = params.get('tab')
+  const tab: Tab = requestedTab === 'incoming' || requestedTab === 'outgoing' ? requestedTab : 'offer'
+  const setTab = (value: Tab) => setParams(value === 'offer' ? {} : { tab: value })
   const [offering, setOffering] = useState<Shift | null>(null)
 
   const myShifts = upcomingShifts(shifts, currentUserId, now, 12)

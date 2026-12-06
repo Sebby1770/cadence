@@ -21,13 +21,11 @@ export default defineConfig({
   build: {
     rollupOptions: {
       output: {
-        // Split stable vendors out of the app chunk for better caching
-        // and a smaller initial parse.
+        // Let route-only libraries stay with their lazy importers. Explicit vendor
+        // entries can pull shared helpers into the initial dependency graph.
         manualChunks: {
           'react-core': ['react', 'react-dom', 'react-router-dom'],
           motion: ['framer-motion'],
-          backend: ['@supabase/supabase-js'],
-          charts: ['recharts'],
           dates: ['date-fns'],
           'drag-and-drop': ['@dnd-kit/core'],
         },

@@ -17,7 +17,7 @@ export function BottomNav() {
             end={item.to === '/'}
             className={({ isActive }) =>
               cn(
-                'relative flex flex-col items-center gap-1 py-2.5 text-[10.5px] font-medium transition-colors',
+                'relative flex flex-col items-center gap-1 py-2.5 text-[11px] min-[390px]:text-xs font-medium transition-colors',
                 isActive ? 'text-primary' : 'text-muted-foreground',
               )
             }
@@ -37,7 +37,7 @@ export function BottomNav() {
                     <span className="absolute -right-1.5 -top-1 h-2 w-2 rounded-full bg-danger ring-2 ring-card" />
                   )}
                 </span>
-                {item.label.split(' ')[0]}
+                {item.to === '/' ? 'Home' : item.to === '/marketplace' ? 'Market' : item.label}
               </>
             )}
           </NavLink>
