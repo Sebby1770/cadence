@@ -1,9 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { AnimatePresence, motion } from 'framer-motion'
-import { Building2, ChevronsUpDown, Plus, LogIn, Check, Copy, Sparkles, ArrowRight } from 'lucide-react'
+import { ChevronsUpDown, Plus, LogIn, Check, ArrowRight, Copy } from 'lucide-react'
 import { useStore } from '@/store/useStore'
 import { isSupabaseEnabled } from '@/lib/supabase'
-import { cn } from '@/lib/utils'
 import { Button, Modal } from '@/components/ui'
 
 function CompanyGlyph({ name, accent, size = 32 }: { name: string; accent: string; size?: number }) {
@@ -11,7 +10,7 @@ function CompanyGlyph({ name, accent, size = 32 }: { name: string; accent: strin
   return (
     <span
       className="flex shrink-0 items-center justify-center rounded-lg font-bold text-white"
-      style={{ width: size, height: size, background: `linear-gradient(135deg, hsl(${accent}), hsl(${accent} / 0.7))`, fontSize: size * 0.42 }}
+      style={{ width: size, height: size, background: `hsl(${accent})`, fontSize: size * 0.42 }}
     >
       {letter}
     </span>
@@ -32,19 +31,29 @@ export function CompanySwitcher() {
     const onClick = (e: MouseEvent) => {
       if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false)
     }
+    if (!open) return
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') { event.preventDefault(); setOpen(false); ref.current?.querySelector('button')?.focus() }
+    }
     document.addEventListener('mousedown', onClick)
-    return () => document.removeEventListener('mousedown', onClick)
-  }, [])
+    document.addEventListener('keydown', onKey)
+    return () => {
+      document.removeEventListener('mousedown', onClick)
+      document.removeEventListener('keydown', onKey)
+    }
+  }, [open])
 
   return (
     <div className="relative" ref={ref}>
       <button
+        aria-expanded={open}
+        title={active?.name}
         onClick={() => setOpen((o) => !o)}
         className="flex w-full items-center gap-2.5 rounded-xl border border-border bg-card/60 p-2 text-left transition-colors hover:bg-secondary/70"
       >
         {active && <CompanyGlyph name={active.name} accent={active.accent} />}
         <div className="min-w-0 flex-1">
-          <p className="truncate text-[13px] font-semibold leading-tight">{active?.name ?? 'Select workspace'}</p>
+          <p className="line-clamp-2 text-xs font-semibold leading-tight">{active?.name ?? 'Select workspace'}</p>
           <p className="truncate text-[11px] text-muted-foreground">{companies.length} workspace{companies.length === 1 ? '' : 's'}</p>
         </div>
         <ChevronsUpDown className="h-4 w-4 shrink-0 text-muted-foreground" />
@@ -76,6 +85,19 @@ export function CompanySwitcher() {
                 </button>
               ))}
             </div>
+            {active?.joinCode && <button
+              className="mt-1 flex w-full items-center justify-between rounded-lg bg-secondary px-2 py-2 text-left text-xs focus-ring"
+              aria-label={`Copy invite code ${active.joinCode}`}
+              onClick={async () => {
+                try {
+                  await navigator.clipboard.writeText(active.joinCode)
+                  useStore.getState().addToast({ title: 'Invite code copied', kind: 'success' })
+                } catch {
+                  useStore.getState().addToast({ title: `Invite code: ${active.joinCode}`, kind: 'info' })
+                }
+              }}>
+              Invite code <strong className="ml-auto mr-2 font-mono">{active.joinCode}</strong><Copy size={13} />
+            </button>}
             <div className="my-1.5 h-px bg-border" />
             <button
               onClick={() => { setOpen(false); setModal('create') }}
@@ -105,23 +127,30 @@ function CreateModal({ open, onClose }: { open: boolean; onClose: () => void }) 
   const createCompany = useStore((s) => s.createCompany)
   const [name, setName] = useState('')
   const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  useEffect(() => { if (open) setError('') }, [open])
 
   const submit = async () => {
-    if (!name.trim()) return
+    if (busy || !name.trim()) return
     setBusy(true)
-    await createCompany(name.trim())
+    setError('')
+    const company = await createCompany(name.trim())
     setBusy(false)
+    if (!company) {
+      setError('Couldn’t create the workspace. Check your connection and try again.')
+      return
+    }
     setName('')
     onClose()
   }
 
   return (
-    <Modal open={open} onClose={onClose} title="Create a workspace" description="Spin up a fresh company with a starter team and schedule.">
+    <Modal open={open} onClose={onClose} title="Create a workspace" description="Start with a sample team and schedule.">
       <div className="space-y-4 p-5">
         <div>
-          <label className="mb-1.5 block text-[13px] font-medium">Company name</label>
+          <label htmlFor="new-company-name" className="mb-1.5 block text-[13px] font-medium">Company name</label>
           <input
-            autoFocus
+            id="new-company-name" autoFocus
             value={name}
             onChange={(e) => setName(e.target.value)}
             onKeyDown={(e) => e.key === 'Enter' && submit()}
@@ -130,8 +159,9 @@ function CreateModal({ open, onClose }: { open: boolean; onClose: () => void }) 
           />
         </div>
         <div className="rounded-xl bg-secondary/40 p-3 text-[13px] text-muted-foreground">
-          We’ll set you up as the owner with three departments, a location, a sample team, and a few days of shifts — ready to customise.
+          {isSupabaseEnabled ? 'The invite code opens this workspace for anyone using the connected demo.' : 'This demo workspace and its roster will be saved in this tab.'}
         </div>
+        {error && <p role="alert" className="text-sm text-danger">{error}</p>}
         <div className="flex justify-end gap-2">
           <Button variant="secondary" onClick={onClose}>Cancel</Button>
           <Button onClick={submit} disabled={busy || !name.trim()}>
@@ -147,28 +177,30 @@ function JoinModal({ open, onClose }: { open: boolean; onClose: () => void }) {
   const joinCompany = useStore((s) => s.joinCompany)
   const [code, setCode] = useState('')
   const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  useEffect(() => { if (open) setError('') }, [open])
 
   const submit = async () => {
-    if (!code.trim()) return
+    if (busy || !code.trim()) return
     setBusy(true)
+    setError('')
     const c = await joinCompany(code.trim())
     setBusy(false)
     if (c) {
       setCode('')
       onClose()
+    } else {
+      setError('Couldn’t join this workspace. Check the invite code and try again.')
     }
   }
 
   return (
-    <Modal open={open} onClose={onClose} title="Join a workspace" description="Enter the invite code your manager shared.">
+    <Modal open={open} onClose={onClose} title="Join a workspace" description={isSupabaseEnabled ? 'Enter the invite code your manager shared.' : 'Enter a code for a demo workspace saved in this tab.'}>
       <div className="space-y-4 p-5">
-        {!isSupabaseEnabled && (
-          <p className="rounded-lg bg-warning/10 p-2.5 text-[13px] text-warning">Joining requires the Supabase backend to be connected.</p>
-        )}
         <div>
-          <label className="mb-1.5 block text-[13px] font-medium">Invite code</label>
+          <label htmlFor="join-invite-code" className="mb-1.5 block text-[13px] font-medium">Invite code</label>
           <input
-            autoFocus
+            id="join-invite-code" autoFocus
             value={code}
             onChange={(e) => setCode(e.target.value.toUpperCase())}
             onKeyDown={(e) => e.key === 'Enter' && submit()}
@@ -176,109 +208,13 @@ function JoinModal({ open, onClose }: { open: boolean; onClose: () => void }) {
             maxLength={8}
             className="h-11 w-full rounded-xl border border-input bg-card px-3.5 font-mono text-sm tracking-widest outline-none focus-ring"
           />
-          <p className="mt-1.5 text-[12px] text-muted-foreground">Tip: try <span className="font-mono font-semibold">DEMO24</span> for the demo company.</p>
+          <p className="mt-1.5 text-[12px] text-muted-foreground">Try <span className="font-mono font-semibold">DEMO24</span> for the demo company.</p>
         </div>
+        {error && <p role="alert" className="text-sm text-danger">{error}</p>}
         <div className="flex justify-end gap-2">
           <Button variant="secondary" onClick={onClose}>Cancel</Button>
           <Button onClick={submit} disabled={busy || !code.trim()}>{busy ? 'Joining…' : 'Join'}</Button>
         </div>
-      </div>
-    </Modal>
-  )
-}
-
-/** First-run modal offering the three ways to plug in. */
-export function CompanyOnboarding() {
-  const [show, setShow] = useState(false)
-  const activeId = useStore((s) => s.activeCompanyId)
-  const createCompany = useStore((s) => s.createCompany)
-  const [mode, setMode] = useState<'menu' | 'create' | 'join'>('menu')
-  const [name, setName] = useState('')
-  const [code, setCode] = useState('')
-  const [busy, setBusy] = useState(false)
-  const joinCompany = useStore((s) => s.joinCompany)
-
-  useEffect(() => {
-    try {
-      if (!localStorage.getItem('cadence-onboarded')) setShow(true)
-    } catch {
-      /* ignore */
-    }
-  }, [])
-
-  const done = () => {
-    try { localStorage.setItem('cadence-onboarded', '1') } catch { /* ignore */ }
-    setShow(false)
-  }
-
-  const create = async () => {
-    if (!name.trim()) return
-    setBusy(true); await createCompany(name.trim()); setBusy(false); done()
-  }
-  const join = async () => {
-    if (!code.trim()) return
-    setBusy(true); const c = await joinCompany(code.trim()); setBusy(false); if (c) done()
-  }
-
-  return (
-    <Modal open={show} onClose={done} hideClose className="sm:max-w-md">
-      <div className="p-6">
-        <div className="mb-4 flex h-12 w-12 items-center justify-center rounded-2xl bg-gradient-to-br from-primary to-purple-500 text-white shadow-glow">
-          <Sparkles className="h-6 w-6" />
-        </div>
-        <h2 className="text-xl font-bold tracking-tight">Welcome to Cadence</h2>
-        <p className="mt-1 text-sm text-muted-foreground">
-          The scheduling platform any company can plug into. How would you like to start?
-        </p>
-
-        {mode === 'menu' && (
-          <div className="mt-5 space-y-2.5">
-            <button onClick={done} className="group flex w-full items-center gap-3 rounded-xl border border-border p-3.5 text-left transition-colors hover:bg-secondary/60">
-              <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-primary/12 text-primary"><Building2 className="h-5 w-5" /></span>
-              <span className="flex-1">
-                <span className="block text-sm font-semibold">Explore the demo</span>
-                <span className="block text-xs text-muted-foreground">Cadence Coffee Co. — a fully-loaded example.</span>
-              </span>
-              <ArrowRight className="h-4 w-4 text-muted-foreground opacity-0 transition group-hover:opacity-100" />
-            </button>
-            <button onClick={() => setMode('create')} className="group flex w-full items-center gap-3 rounded-xl border border-border p-3.5 text-left transition-colors hover:bg-secondary/60">
-              <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-dept-support/15 text-dept-support"><Plus className="h-5 w-5" /></span>
-              <span className="flex-1">
-                <span className="block text-sm font-semibold">Create your company</span>
-                <span className="block text-xs text-muted-foreground">Start a new workspace with a starter team.</span>
-              </span>
-              <ArrowRight className="h-4 w-4 text-muted-foreground opacity-0 transition group-hover:opacity-100" />
-            </button>
-            <button onClick={() => setMode('join')} className="group flex w-full items-center gap-3 rounded-xl border border-border p-3.5 text-left transition-colors hover:bg-secondary/60">
-              <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-dept-bar/15 text-dept-bar"><LogIn className="h-5 w-5" /></span>
-              <span className="flex-1">
-                <span className="block text-sm font-semibold">Join with a code</span>
-                <span className="block text-xs text-muted-foreground">Your manager gave you an invite code.</span>
-              </span>
-              <ArrowRight className="h-4 w-4 text-muted-foreground opacity-0 transition group-hover:opacity-100" />
-            </button>
-          </div>
-        )}
-
-        {mode === 'create' && (
-          <div className="mt-5 space-y-3">
-            <input autoFocus value={name} onChange={(e) => setName(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && create()} placeholder="Company name" className="h-11 w-full rounded-xl border border-input bg-card px-3.5 text-sm outline-none focus-ring" />
-            <div className="flex gap-2">
-              <Button variant="secondary" onClick={() => setMode('menu')}>Back</Button>
-              <Button className="flex-1" onClick={create} disabled={busy || !name.trim()}>{busy ? 'Creating…' : 'Create workspace'}</Button>
-            </div>
-          </div>
-        )}
-
-        {mode === 'join' && (
-          <div className="mt-5 space-y-3">
-            <input autoFocus value={code} onChange={(e) => setCode(e.target.value.toUpperCase())} onKeyDown={(e) => e.key === 'Enter' && join()} placeholder="Invite code (try DEMO24)" maxLength={8} className="h-11 w-full rounded-xl border border-input bg-card px-3.5 font-mono text-sm tracking-widest outline-none focus-ring" />
-            <div className="flex gap-2">
-              <Button variant="secondary" onClick={() => setMode('menu')}>Back</Button>
-              <Button className="flex-1" onClick={join} disabled={busy || !code.trim()}>{busy ? 'Joining…' : 'Join workspace'}</Button>
-            </div>
-          </div>
-        )}
       </div>
     </Modal>
   )

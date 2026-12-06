@@ -18,20 +18,10 @@ const STATUS_COLOR: Record<WorkStatus, string> = {
   off: 'bg-muted-foreground/40',
 }
 
-/*
- * Deterministic gradient per person (Linear/Notion-style initials avatars).
- * No network fetches, no mismatched stock photos, always crisp — the same
- * name maps to the same gradient everywhere in the app.
- */
+// Stable initials colours keep each teammate recognizable across the roster.
 const PALETTES = [
-  'from-indigo-500 to-violet-500',
-  'from-sky-500 to-cyan-400',
-  'from-emerald-500 to-teal-400',
-  'from-amber-400 to-orange-500',
-  'from-rose-400 to-pink-500',
-  'from-violet-500 to-fuchsia-500',
-  'from-blue-500 to-indigo-400',
-  'from-teal-500 to-emerald-500',
+  'bg-[#476955]', 'bg-[#86663a]', 'bg-[#507070]', 'bg-[#926449]',
+  'bg-[#766475]', 'bg-[#606f89]', 'bg-[#656d47]', 'bg-[#835f59]',
 ] as const
 
 const paletteFor = (name: string) => PALETTES[Math.floor(seededRandom(name) * PALETTES.length)]
@@ -52,7 +42,7 @@ export function Avatar({ name, size = 'md', status, ring, className }: AvatarPro
     <span className={cn('relative inline-flex shrink-0', className)}>
       <span
         className={cn(
-          'inline-flex select-none items-center justify-center overflow-hidden rounded-full bg-gradient-to-br font-semibold text-white',
+          'inline-flex select-none items-center justify-center overflow-hidden rounded-full font-semibold text-white',
           paletteFor(name),
           SIZES[size],
           ring && 'ring-2 ring-background',

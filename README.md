@@ -1,134 +1,74 @@
-<div align="center">
+# Cadence
 
-# ⏱️ Cadence
+Cadence is an employee scheduling and shift marketplace demo. Employees can see their week, find extra hours, and request shifts. Managers can review pickups, track staffing gaps, and see who is working across locations.
 
-### Employee Scheduling & Shift Marketplace — a premium, modern workforce platform
+![Cadence dashboard showing an upcoming shift, weekly hours, and the team roster](docs/dashboard.webp)
 
-Minimal like Linear. Calm like Notion. Polished like Apple.
+## Run locally
 
-</div>
+Use Node.js 22.12 or later.
 
----
-
-Cadence is a beautiful, fast, fully responsive scheduling platform that makes shift
-management effortless for employees, managers, and admins. It runs entirely in the
-browser on a rich, internally-consistent demo dataset — no backend required.
-
-## ✨ Highlights
-
-- **Dashboard** — time-aware greeting, next shift, weekly hours ring, open-shift &
-  earnings cards, week strip, live "on shift now", announcements, and an AI nudge.
-- **Schedule** — Day / Week / Month calendar with department & location filters,
-  shift detail modals, publish & copy-week actions.
-- **Shift Marketplace** — browse open shifts with pay estimates, distance and skill
-  matching; pick up in one tap.
-- **Shift Swaps** — offer to everyone, to selected coworkers, or swap 1:1; approve flows.
-- **Who's Working** — daily staffing board split by Morning / Afternoon / Evening / Night.
-- **Team Directory** — searchable profiles with skills, certs, badges, and availability.
-- **Locations** — a live staffing heat-map on a stylized city map with coverage & labour.
-- **Messages** — direct, group, store, department, and shift chats.
-- **Availability** — weekly windows, preferred/min/max hours, unavailable dates, vacation mode.
-- **Leave** — request annual/sick/personal/study leave with balances and manager approvals.
-- **Time Clock** — live timer, breaks, GPS/QR/photo verification, and clock history.
-- **Notifications** — grouped, filterable, with push/email/SMS preferences.
-- **Profile** — hours, achievements/badges, streaks, recognition, and a **real
-  `.ics` download** of upcoming published/confirmed shifts (Google / Apple /
-  Outlook connect is still a demo toast).
-- **Analytics** — coverage, hours, labour cost, acceptance rate, peak staffing
-  (Recharts), plus **staffing insights**: double-books, overtime vs weekly max,
-  coverage gaps, and hours fairness (stdev) with worst-5 tables.
-- **Admin** — users, workplaces, departments, positions, pay rates, settings, audit log.
-- **Ask Cadence AI** — a working assistant: "Who can cover Friday night?", "When am I working next?"
-
-Plus: ⌘K command palette, light/dark themes, mobile bottom-nav with a native feel,
-role switcher (Employee / Manager / Admin), and smooth spring animations throughout.
-
-## 🧱 Tech stack
-
-| Concern | Choice |
-| --- | --- |
-| Framework | React 18 + TypeScript (strict) |
-| Build | Vite 5 |
-| Styling | Tailwind CSS with a CSS-variable design-token system |
-| Animation | Framer Motion |
-| Icons | lucide-react |
-| Charts | Recharts |
-| Dates | date-fns |
-| State | Zustand (with light persistence) |
-
-## 🚀 Getting started
-
-```bash
-npm install
-npm run dev      # http://localhost:5183
-npm test         # vitest (staffing engine)
-npm run build    # type-check + production build
-npm run preview  # preview the build
+```sh
+npm ci
+npm run dev
 ```
 
-GitHub Actions (`.github/workflows/ci.yml`) runs `npm ci`, `npm test`, and
-`npx tsc -b --noEmit` on Node 20.
+Open the address Vite prints, usually http://localhost:5173. Without Supabase credentials, Cadence opens the fictional Cadence Coffee Co. roster. The workspace picker lets you create another sample company. Each company's roster, requests, and running clock are kept separately. Demo edits survive a reload in the same browser tab.
 
-By default Cadence runs on rich in-memory demo data — no backend required.
+## Try a shift pickup
 
-## 🗄️ Supabase backend (persistent, multi-user)
+1. Open **Marketplace** and filter by location, team, or schedule fit. Select a shift to see its times, unpaid break, required skills, and estimated pay.
+2. Request the shift. It appears under **My requests** while it awaits review.
+3. Choose the **Manager** view and open **Team requests**. Approving confirms the assignment. Declining returns the shift to the marketplace if it is still in the future.
+4. Open the schedule or the activity log to see the result.
 
-Cadence can run against a real **Supabase** Postgres backend so data persists
-and is shared live across users. It's driven entirely by two env vars:
+Cadence checks assignment conflicts across midnight. Shifts that touch at their endpoints can both be worked. Roster dates and minutes represent local wall time. Connected pickup requests use the browser's IANA time zone to compare the scheduled start with the database clock.
 
-```bash
-cp .env.example .env
-# then set:
-VITE_SUPABASE_URL=https://YOUR-ref.supabase.co
-VITE_SUPABASE_ANON_KEY=your-anon-or-publishable-key
+## Build a weekly roster
+
+In the Manager or Admin view, open **Schedule** and select a week. Copying the previous week fills missing slots with drafts and preserves the shifts already on that week’s roster. Publishing confirms assigned drafts and makes unassigned drafts available in the marketplace. Each action reports how many shifts changed.
+
+## Connected demo with Supabase
+
+Use a dedicated Supabase demo project with fictional data. The included database policies grant anonymous clients shared read and write access. The workspace picker, invite codes, and role switcher simulate membership and roles. A deployment for real employees needs authenticated users and membership-based database policies.
+
+Create `.env` from `.env.example` and set the project's URL and its publishable or legacy anonymous key. Restart Vite after changing these values.
+
+```ini
+VITE_SUPABASE_URL=https://YOUR-PROJECT.supabase.co
+VITE_SUPABASE_ANON_KEY=your-publishable-key
 ```
 
-When those are present the app hydrates from Supabase, writes every action
-back through the API, and subscribes to **realtime** changes so multiple
-sessions stay in sync. When they're absent it falls back to the demo data —
-the topbar shows a **Live** / **Demo** pill so you always know which.
+To provision a new demo project, run these commands from the repository root. The seed command upserts fictional records for the current scheduling period. Run it against a fresh demo dataset to avoid overwriting sample shifts you have edited.
 
-Provision from scratch:
-
-```bash
-# schema + policies + realtime
-supabase link --project-ref YOUR-ref
-supabase db push                 # applies supabase/migrations/*
-# seed the roster + shifts from the mock dataset
-VITE_SUPABASE_URL=... VITE_SUPABASE_ANON_KEY=... npx vite-node scripts/seed-apply.ts
+```sh
+supabase link --project-ref YOUR-PROJECT
+supabase db push
+npm run seed:apply
 ```
 
-Schema lives in [`supabase/migrations/`](supabase/migrations); the seed is
-generated from the exact mock data (`scripts/gen-seed.ts` → `supabase/seed.sql`).
-Reference tables (departments, positions, locations, employees, badges) are
-read-only; operational tables (shifts, swaps, leave, notifications, chat,
-recognition) are readable/writable and realtime-enabled. Row-level security is
-on for every table.
+These commands assume the Data API exposes the public schema and the demo roles have table privileges. Projects configured with explicit API grants need those grants on the demo tables before seeding.
 
-## 🗂️ Structure
+PostgreSQL commits each pickup decision with its notification and audit entry. It also creates a workspace and its starter roster in a single transaction. Workspace reads follow Data API pagination. The app waits for the requested roster to load and offers a retry if the connection fails. Realtime change events refresh operational data for the active company. If the channel disconnects, a visible tab checks for changes every 30 seconds. Returning to the tab also refreshes the roster.
 
+For local Supabase development, `npm run seed:generate` regenerates `supabase/seed.sql` from the current demo roster before initializing a local database.
+
+## More of the workspace
+
+- **Dashboard and schedule** show the next shift, weekly scheduled hours and estimated pay, daily staffing, and day, week, and month calendars.
+- **Team and locations** include a searchable staff directory, availability, location coverage, and messaging.
+- **Employee tools** include shift swaps, leave requests, a time clock, notifications, and an iCalendar download for upcoming published or confirmed shifts.
+- **Management** includes activity history and staffing analytics for overlapping shifts, overtime, coverage gaps, and hours distribution.
+
+## Development and verification
+
+```sh
+npm test         # Staffing calculations, pickup decisions, workspace lifecycle
+npm run lint     # TypeScript checks
+npm run build    # Type-check and build the production client
+npm run preview  # Serve the production build
 ```
-src/
-  components/
-    layout/     App shell, sidebar, topbar, bottom-nav, command palette, nav config
-    shared/     Reusable shift building blocks
-    ui/         Design-system primitives (Avatar, Button, Card, Modal, …)
-  data/         Types, mock dataset, and selector helpers
-  hooks/        useNow, useMediaQuery
-  lib/          utils, dates, theme, staffing engine (overlap, OT, ICS)
-  pages/        One file per route (Dashboard, Schedule, Marketplace, …)
-  store/        Zustand store (pick-ups, swaps, leave, chat, clock, toasts)
-```
 
-Dead stub pages (`src/pages/* 2.tsx`) were removed in 1.2.0 — they were never
-imported from `App.tsx`.
+The React and TypeScript client uses Vite, Tailwind, Zustand, and date-fns. Dashboard photography and fonts are served with the app. GitHub Actions runs the client tests and production build alongside checks of the migrations and transaction behavior on PostgreSQL 17.
 
-## 🎨 Design system
-
-All colour is driven by HSL CSS variables in `src/index.css` (light + dark), consumed
-through Tailwind token classes (`bg-card`, `text-muted-foreground`, `bg-dept-kitchen`, …).
-This keeps every screen theme-correct and consistent.
-
----
-
-<div align="center"><sub>Built as a demonstration of a premium SaaS scheduling experience.</sub></div>
+Application routes live in `src/pages`, shared components in `src/components`, workspace state in `src/store`, and the Supabase data API in `src/data/remote.ts`. The SQL migrations and database regression checks are in [supabase/migrations](supabase/migrations) and [scripts/tests](scripts/tests).

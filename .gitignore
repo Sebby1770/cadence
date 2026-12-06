@@ -35,3 +35,6 @@ pnpm-debug.log*
 # Vite / TS cache
 *.tsbuildinfo
 .vite/
+
+# Local Supabase CLI state
+supabase/.temp/

@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { nextShift, pastShifts, upcomingShifts } from '@/data/selectors'
 import type { Employee, Location, Shift } from '@/data/types'
 import {
   buildIcs,
@@ -165,5 +166,18 @@ describe('buildIcs', () => {
     expect(ics).toContain('DTSTART:')
     expect(ics).toContain('DTEND:')
     expect(ics).toContain('SUMMARY:')
+  })
+})
+
+describe('personal schedule order', () => {
+  it('keeps an overnight shift current until its end and orders same-day starts numerically', () => {
+    const night = shift({ id: 'night', date: '2026-08-17', start: 1320, end: 1560 })
+    const early = shift({ id: 'early', date: '2026-08-18', start: 540, end: 900 })
+    const late = shift({ id: 'late', date: '2026-08-18', start: 1020, end: 1260 })
+    const roster = [late, night, early]
+    expect(nextShift(roster, 'e1', new Date(2026, 7, 18, 1, 59))?.id).toBe('night')
+    const atEnd = new Date(2026, 7, 18, 2)
+    expect(upcomingShifts(roster, 'e1', atEnd).map((s) => s.id)).toEqual(['early', 'late'])
+    expect(pastShifts(roster, 'e1', atEnd)).toEqual([night])
   })
 })

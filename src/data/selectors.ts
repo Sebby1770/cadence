@@ -1,4 +1,5 @@
 import { format } from 'date-fns'
+import { shiftTime } from '@/lib/dates'
 import { EMPLOYEES, refDepartment, refEmployee, refLocation, refPosition } from './mock'
 import type { Employee, Shift, WorkStatus } from './types'
 
@@ -48,34 +49,26 @@ export function shiftsOn(shifts: Shift[], dateStr: string) {
 export function shiftsForEmployee(shifts: Shift[], employeeId: string) {
   return shifts
     .filter((s) => s.employeeId === employeeId)
-    .sort((a, b) => (a.date + a.start).localeCompare(b.date + String(b.start)))
+    .sort((a, b) => a.date.localeCompare(b.date) || a.start - b.start)
 }
 
-export function openShifts(shifts: Shift[]) {
-  const today = isoOf(new Date())
-  return shifts.filter((s) => s.status === 'open' && s.date >= today)
+export function openShifts(shifts: Shift[], now = new Date()) {
+  return shifts.filter((s) => s.status === 'open' && !s.employeeId && shiftTime(s, s.start) > now.getTime())
 }
 
-/** The employee's next upcoming shift relative to now. */
+/** Includes a shift in progress, even when it started the previous day. */
 export function nextShift(shifts: Shift[], employeeId: string, now = new Date()) {
-  const todayIso = isoOf(now)
-  const nowMin = now.getHours() * 60 + now.getMinutes()
-  return shiftsForEmployee(shifts, employeeId)
-    .filter((s) => s.date > todayIso || (s.date === todayIso && s.end >= nowMin))
-    .sort((a, b) => (a.date + String(a.start)).localeCompare(b.date + String(b.start)))[0]
+  return upcomingShifts(shifts, employeeId, now, 1)[0]
 }
 
 export function upcomingShifts(shifts: Shift[], employeeId: string, now = new Date(), limit = 6) {
-  const todayIso = isoOf(now)
-  const nowMin = now.getHours() * 60 + now.getMinutes()
   return shiftsForEmployee(shifts, employeeId)
-    .filter((s) => s.date > todayIso || (s.date === todayIso && s.end >= nowMin))
+    .filter((s) => shiftTime(s, s.end) > now.getTime())
     .slice(0, limit)
 }
 
 export function pastShifts(shifts: Shift[], employeeId: string, now = new Date()) {
-  const todayIso = isoOf(now)
-  return shiftsForEmployee(shifts, employeeId).filter((s) => s.date < todayIso)
+  return shiftsForEmployee(shifts, employeeId).filter((s) => shiftTime(s, s.end) <= now.getTime())
 }
 
 /** Sum of this-ISO-week scheduled hours for an employee. */

@@ -22,7 +22,7 @@ export function Toaster() {
   const dismiss = useStore((s) => s.dismissToast)
 
   return createPortal(
-    <div className="pointer-events-none fixed inset-x-0 bottom-4 z-[120] flex flex-col items-center gap-2 px-4 sm:bottom-6 sm:right-6 sm:left-auto sm:items-end">
+    <div aria-live="polite" aria-relevant="additions" className="pointer-events-none fixed inset-x-0 bottom-20 z-[120] flex flex-col items-center gap-2 px-4 lg:bottom-6 sm:right-6 sm:left-auto sm:items-end">
       <AnimatePresence>
         {toasts.map((t: Toast) => {
           const Icon = ICONS[t.kind]

@@ -7,6 +7,14 @@ and the project aims to follow [Semantic Versioning](https://semver.org/spec/v2.
 Cadence also keeps a live, in-app **Activity log** (per workspace) at `/activity`
 that records every schedule change, swap, leave decision, and workspace event.
 
+## Unreleased
+
+- Connected weekly roster copying and publishing to real schedule changes in both demo and database-backed workspaces.
+- Rebuilt the dashboard and marketplace around upcoming shifts, weekly pay estimates, schedule fit, and manager review.
+- Made pickup requests, decisions, and workspace creation transactional in PostgreSQL. Added CI checks for database behavior alongside the frontend build.
+- Preserved demo rosters and clocks across workspace switches and reloads. Connected workspaces now page through large rosters and recover from interrupted connections.
+- Added a mobile workspace menu, keyboard-accessible search and dialogs, and locally served fonts and dashboard imagery.
+
 ## [1.2.0] — 2026-08-18
 
 ### Added — Staffing insights, real ICS, tests

@@ -120,7 +120,7 @@ function ProfileModal({ employee, onClose }: { employee: Employee | null; onClos
   const earned = BADGES.filter((b) => e.badges.includes(b.id))
 
   return (
-    <Modal open={!!employee} onClose={onClose} className="sm:max-w-xl">
+    <Modal open={!!employee} onClose={onClose} label={employee.name} className="sm:max-w-xl">
       <div>
         <div className="relative h-24 bg-gradient-to-br from-primary/30 via-purple-500/20 to-dept-floor/20">
           <div className="absolute -bottom-8 left-5">

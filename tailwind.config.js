@@ -66,14 +66,14 @@ export default {
         '3xl': 'calc(var(--radius) + 16px)',
       },
       fontFamily: {
-        sans: ['InterVariable', 'Inter', 'ui-sans-serif', 'system-ui', '-apple-system', 'sans-serif'],
-        display: ['InterVariable', 'Inter', 'ui-sans-serif', 'system-ui', 'sans-serif'],
+        sans: ['DM Sans', 'ui-sans-serif', 'system-ui', '-apple-system', 'sans-serif'],
+        display: ['Fraunces', 'Georgia', 'serif'],
         mono: ['ui-monospace', 'SFMono-Regular', 'Menlo', 'monospace'],
       },
       boxShadow: {
         xs: '0 1px 2px 0 rgb(0 0 0 / 0.04)',
         soft: '0 1px 3px 0 rgb(0 0 0 / 0.05), 0 1px 2px -1px rgb(0 0 0 / 0.05)',
-        card: '0 2px 8px -2px rgb(16 24 40 / 0.06), 0 4px 16px -4px rgb(16 24 40 / 0.05)',
+        card: '0 2px 5px -3px rgb(33 42 34 / 0.10)',
         elevated: '0 8px 30px -8px rgb(16 24 40 / 0.12), 0 2px 8px -2px rgb(16 24 40 / 0.06)',
         glow: '0 0 0 1px hsl(var(--primary) / 0.12), 0 8px 30px -6px hsl(var(--primary) / 0.28)',
       },

@@ -1,448 +1,422 @@
-import { useMemo } from 'react'
-import { Link, useNavigate } from 'react-router-dom'
-import { motion } from 'framer-motion'
+import { useMemo, useState } from 'react'
+import { Link } from 'react-router-dom'
 import {
-  Store,
-  Repeat2,
-  Plane,
-  CalendarDays,
   ArrowRight,
-  Clock,
-  TrendingUp,
-  Sun,
-  Cloud,
-  Wind,
-  Droplets,
-  Sparkles,
-  Megaphone,
+  ArrowUpRight,
+  CalendarDays,
+  CalendarPlus,
+  Check,
+  ChevronLeft,
   ChevronRight,
-  Flame,
-  DollarSign,
-  AlertTriangle,
+  Clock3,
+  MapPin,
+  Megaphone,
+  Pin,
+  Repeat2,
+  ShoppingBag,
+  Sparkles,
+  Timer,
+  TriangleAlert,
+  Users,
 } from 'lucide-react'
-import { useStore } from '@/store/useStore'
+import { Avatar } from '@/components/ui'
+import { getEmployee, locationName, positionName, shiftHours, shiftPay } from '@/data/selectors'
+import type { Employee, Shift } from '@/data/types'
 import { useNow } from '@/hooks/useNow'
-import { weekDates } from '@/lib/dates'
-import { cn, currency, formatHours, minutesToLabel, relativeTime } from '@/lib/utils'
-import {
-  getEmployee,
-  getLocation,
-  locationName,
-  nextShift,
-  openShifts,
-  positionName,
-  shiftHours,
-  shiftPay,
-  shiftsOn,
-  upcomingShifts,
-  weeklyHours,
-  workingNow,
-} from '@/data/selectors'
-import { iso } from '@/lib/dates'
-import { findDoubleBooks, overtimeFlags } from '@/lib/staffing'
-import { Avatar, Button, Card, Progress, Ring } from '@/components/ui'
-import { CountUp, GradientText, Magnetic, SpotlightCard } from '@/components/fx'
-import { ShiftListItem } from '@/components/shared/ShiftBits'
+import { addDays, dayLabel, dayNum, format, fullDate, iso, parseISO, shortDate, weekDates, shiftTime } from '@/lib/dates'
+import { findDoubleBooks } from '@/lib/staffing'
+import { hasShiftStarted } from '@/lib/pickup'
+import { cn, currency, formatHours, minutesToLabel, plural, relativeTime } from '@/lib/utils'
+import { useStore } from '@/store/useStore'
+import './dashboard.css'
 
-const spring = { type: 'spring' as const, stiffness: 260, damping: 26 }
 
-function greeting(h: number) {
-  if (h < 12) return 'Good morning'
-  if (h < 18) return 'Good afternoon'
-  return 'Good evening'
+function timeRange(shift: Shift) {
+  return `${minutesToLabel(shift.start)} – ${minutesToLabel(shift.end)}${shift.end >= 1440 ? ' (+1 day)' : ''}`
+}
+
+function NextShift({ next, now, showPhoto }: { next?: Shift; now: Date; showPhoto: boolean }) {
+  const active = next && shiftTime(next, next.start) <= now.getTime()
+  return (
+    <section className="dash-feature" aria-labelledby="dash-next-title">
+      {showPhoto && <img className="dash-photo" src="/images/cafe-shift.webp" alt="" />}
+      <div className="dash-feature-copy">
+        <p className="dash-eyebrow dash-feature-label">
+          <span /> {active ? 'On shift now' : 'Your next shift'}
+        </p>
+        <h2 id="dash-next-title">{next ? positionName(next.positionId) : 'No upcoming shifts'}</h2>
+        {next ? (
+          <>
+            <p className="dash-feature-place">
+              <MapPin size={15} />
+              {locationName(next.locationId)}
+            </p>
+            <div className="dash-feature-time">
+              <span>
+                <CalendarDays size={16} />
+                {format(parseISO(next.date), 'EEE, MMM d')}
+              </span>
+              <span>
+                <Clock3 size={16} />
+                {timeRange(next)}
+              </span>
+            </div>
+          </>
+        ) : (
+          <p className="dash-feature-place">Check the marketplace for your next shift.</p>
+        )}
+        <Link className="dash-feature-link" to={next ? `/schedule?date=${next.date}` : '/marketplace'}>
+          {next ? 'View schedule' : 'Explore open shifts'} <ArrowRight size={15} />
+        </Link>
+      </div>
+    </section>
+  )
+}
+
+function WeekSummary({ entries, employee }: { entries: Shift[]; employee?: Employee }) {
+  const hours = entries.reduce((total, s) => total + shiftHours(s), 0)
+  const earnings = entries.reduce((total, s) => total + shiftPay(s), 0)
+  const goal = employee?.availability.preferred ?? 0
+  const ratio = goal > 0 ? Math.min(1, Math.max(0, hours / goal)) : 0
+  return (
+    <section className="dash-panel dash-summary" aria-labelledby="dash-summary-title">
+      <div className="dash-section-header">
+        <h2 id="dash-summary-title">Your week</h2>
+        <span className="dash-summary-icon" aria-hidden="true">
+          <Clock3 size={17} />
+        </span>
+      </div>
+      <div className="dash-hours">
+        <strong>{Number(hours.toFixed(1))}</strong>
+        <span>hours scheduled</span>
+      </div>
+      {goal > 0 && (
+        <div className="dash-goal">
+          <div className="dash-meter" aria-hidden="true">
+            <div style={{ width: `${ratio * 100}%` }} />
+          </div>
+          <p>
+            {hours >= goal ? (
+              <>
+                <Check size={13} /> {goal}h goal reached
+              </>
+            ) : (
+              `${formatHours(goal - hours)} to your ${goal}h goal`
+            )}
+          </p>
+        </div>
+      )}
+      <dl className="dash-totals">
+        <div>
+          <dt>Scheduled shifts</dt>
+          <dd>{entries.length}</dd>
+        </div>
+        <div>
+          <dt>Estimated pay</dt>
+          <dd>{currency(earnings)}</dd>
+        </div>
+      </dl>
+    </section>
+  )
+}
+
+function Roster({ mine, today }: { mine: Shift[]; today: string }) {
+  const [weekOffset, setWeekOffset] = useState(0)
+  const [selected, setSelected] = useState<string | null>(null)
+  const days = weekDates(addDays(parseISO(today), weekOffset * 7))
+  const entries = mine.filter((s) => days.includes(s.date))
+  const activeDay = selected && days.includes(selected) ? selected : null
+  const listed = activeDay ? entries.filter((s) => s.date === activeDay) : entries
+  const range = `${shortDate(days[0])} – ${shortDate(days[6])}, ${days[6].slice(0, 4)}`
+
+  function moveWeek(offset: number) {
+    setWeekOffset(offset)
+    setSelected(null)
+  }
+
+  return (
+    <section className="dash-panel dash-roster" aria-labelledby="dash-roster-title">
+      <div className="dash-section-header">
+        <div>
+          <h2 id="dash-roster-title">My schedule</h2>
+          <p className="dash-sub">{range}</p>
+        </div>
+        <div className="dash-week-controls">
+          <button type="button" aria-label="Previous week" onClick={() => moveWeek(weekOffset - 1)}>
+            <ChevronLeft size={16} />
+          </button>
+          <button type="button" onClick={() => moveWeek(0)}>
+            This week
+          </button>
+          <button type="button" aria-label="Next week" onClick={() => moveWeek(weekOffset + 1)}>
+            <ChevronRight size={16} />
+          </button>
+        </div>
+      </div>
+      <div className="dash-days" aria-label="Filter shifts by day">
+        {days.map((date) => {
+          const count = entries.filter((s) => s.date === date).length
+          return (
+            <button
+              type="button"
+              key={date}
+              onClick={() => setSelected(activeDay === date ? null : date)}
+              className={cn('dash-day', date === today && 'is-today', activeDay === date && 'is-selected')}
+              aria-pressed={activeDay === date}
+              aria-current={date === today ? 'date' : undefined}
+              aria-label={`${fullDate(date)}, ${plural(count, 'shift')}`}
+            >
+              <span>{dayLabel(date)}</span>
+              <b>{dayNum(date)}</b>
+              <span className={cn('dash-day-mark', count > 0 && 'has-shift')} aria-hidden="true" />
+            </button>
+          )
+        })}
+      </div>
+      <div aria-live="polite" aria-atomic="true">
+        <div className="dash-list-label">
+          <p>{activeDay ? fullDate(activeDay) : 'Scheduled shifts'}</p>
+          {activeDay && (
+            <button type="button" onClick={() => setSelected(null)}>
+              Show full week
+            </button>
+          )}
+        </div>
+        {listed.length > 0 ? (
+          <ul className="dash-shifts">
+            {listed.map((s) => (
+              <li key={s.id}>
+                <Link
+                  to={`/schedule?date=${s.date}`}
+                  aria-label={`${fullDate(s.date)}, ${positionName(s.positionId)}, ${timeRange(s)}. View schedule`}
+                >
+                  <span className="dash-date-tile" aria-hidden="true">
+                    <span>{dayLabel(s.date)}</span>
+                    <b>{dayNum(s.date)}</b>
+                  </span>
+                  <div className="dash-shift-name">
+                    <strong>{positionName(s.positionId)}</strong>
+                    <span>{locationName(s.locationId)}</span>
+                  </div>
+                  <div className="dash-shift-time">
+                    <strong>{timeRange(s)}</strong>
+                    <span>{formatHours(shiftHours(s))} paid</span>
+                  </div>
+                  <ChevronRight size={15} className="dash-row-end" />
+                </Link>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className="dash-empty">No shifts scheduled {activeDay ? 'on this day' : 'for this week'}.</p>
+        )}
+      </div>
+    </section>
+  )
 }
 
 export default function Dashboard() {
   const now = useNow(60_000)
-  const navigate = useNavigate()
+  const today = iso(now)
   const shifts = useStore((s) => s.shifts)
-  const me = getEmployee(useStore((s) => s.currentUserId))!
+  const currentUserId = useStore((s) => s.currentUserId)
+  const isDemoCompany = useStore((s) => s.activeCompanyId === 'c-demo')
+  const isManager = useStore((s) => s.role !== 'employee')
   const announcements = useStore((s) => s.announcements)
-  const pendingSwaps = useStore((s) => s.swaps.filter((x) => x.status === 'pending'))
-  const pendingLeaves = useStore((s) => s.leaves.filter((l) => l.status === 'pending'))
+  const swaps = useStore((s) => s.swaps)
+  const leaves = useStore((s) => s.leaves)
+  const me = getEmployee(currentUserId)
 
-  const week = useMemo(() => weekDates(now), [now])
-  const myWeekHours = weeklyHours(shifts, me.id, week)
-  const next = nextShift(shifts, me.id, now)
-  const nextStart = next ? (() => { const d = new Date(`${next.date}T00:00`); d.setMinutes(next.start); return d })() : null
-  const nowMin = now.getHours() * 60 + now.getMinutes()
-  const nextInProgress = !!next && next.date === iso(now) && nowMin >= next.start && nowMin < next.end
-  const upcoming = upcomingShifts(shifts, me.id, now, 4)
-  const open = openShifts(shifts).filter((s) => s.date >= iso(now))
-  const working = workingNow(shifts, now)
-  const pendingCount = pendingSwaps.length + pendingLeaves.length
-
-  const staffWarning = useMemo(() => {
-    const doubled = findDoubleBooks(shifts).some(
-      (pair) => pair.a.employeeId === me.id && week.includes(pair.a.date),
-    )
-    const overtime = overtimeFlags(shifts, [me], week).length > 0
-    if (doubled && overtime) return 'Overlapping shifts and over your weekly max'
-    if (doubled) return 'You have overlapping shifts this week'
-    if (overtime) return 'This week’s hours are over your availability max'
-    return null
-  }, [shifts, me, week])
-
-  const todayEarnings = upcoming
-    .filter((s) => s.date === iso(now))
-    .reduce((a, s) => a + shiftPay(s), 0)
-  const weekEarnings = shifts
-    .filter((s) => s.employeeId === me.id && week.includes(s.date))
-    .reduce((a, s) => a + shiftPay(s), 0)
-
-  const quickActions = [
-    { label: 'Pick up shift', icon: Store, to: '/marketplace', tint: 'from-primary to-indigo-500' },
-    { label: 'Offer shift', icon: Repeat2, to: '/swaps', tint: 'from-dept-bar to-fuchsia-500' },
-    { label: 'Request leave', icon: Plane, to: '/leave', tint: 'from-dept-floor to-cyan-500' },
-    { label: 'View roster', icon: CalendarDays, to: '/schedule', tint: 'from-dept-support to-emerald-500' },
-  ]
+  const week = weekDates(now)
+  const scheduled = useMemo(
+    () =>
+      shifts.filter(
+        (s) => s.employeeId && (s.status === 'published' || s.status === 'confirmed' || s.status === 'swap'),
+      ),
+    [shifts],
+  )
+  const mine = useMemo(
+    () =>
+      scheduled
+        .filter((s) => s.employeeId === currentUserId)
+        .sort((a, b) => a.date.localeCompare(b.date) || a.start - b.start),
+    [scheduled, currentUserId],
+  )
+  const entries = mine.filter((s) => week.includes(s.date))
+  const next = mine.find((s) => shiftTime(s, s.end) > now.getTime())
+  const working = scheduled
+    .filter((s) => shiftTime(s, s.start) <= now.getTime() && shiftTime(s, s.end) > now.getTime())
+    .map((s) => ({ shift: s, employee: getEmployee(s.employeeId) }))
+    .filter((item): item is { shift: Shift; employee: Employee } => !!item.employee)
+  const team = [...new Map(working.map((item) => [item.employee.id, item])).values()]
+  const open = shifts.filter((s) => !s.employeeId && s.status === 'open' && !hasShiftStarted(s, now)).length
+  const overlap = findDoubleBooks(entries).length > 0
+  const weeklyMax = me?.availability.max
+  const overMax = weeklyMax !== undefined && entries.reduce((sum, s) => sum + shiftHours(s), 0) > weeklyMax
+  const pendingSwaps = swaps.filter(
+    (s) => s.status === 'pending' && (isManager || s.toEmployeeId === currentUserId),
+  ).length
+  const pendingLeaves = isManager
+    ? leaves.filter((l) => l.status === 'pending' && l.employeeId !== currentUserId).length
+    : 0
+  const pendingPickups = isManager ? shifts.filter((s) => s.status === 'pending' && s.employeeId).length : 0
+  const greeting = now.getHours() < 12 ? 'Good morning' : now.getHours() < 18 ? 'Good afternoon' : 'Good evening'
 
   return (
-    <div className="mx-auto w-full max-w-[1400px] space-y-6">
-      {/* Hero greeting */}
-      <motion.div
-        initial={{ opacity: 0, y: 12 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={spring}
-        className="relative overflow-hidden rounded-3xl border border-border bg-card p-6 shadow-card sm:p-8"
-      >
-        <div className="pointer-events-none absolute -right-16 -top-16 h-64 w-64 rounded-full bg-primary/20 blur-3xl" />
-        <div className="pointer-events-none absolute -bottom-20 right-24 h-56 w-56 rounded-full bg-purple-500/10 blur-3xl" />
-        <div className="relative flex flex-col gap-6 lg:flex-row lg:items-center lg:justify-between">
-          <div>
-            <p className="text-sm font-medium text-muted-foreground">
-              {now.toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' })}
-            </p>
-            <h1 className="mt-1 text-3xl font-bold tracking-tight sm:text-4xl">
-              {greeting(now.getHours())}, <GradientText>{me.firstName}</GradientText>
-            </h1>
-            <p className="mt-2 max-w-md text-sm text-muted-foreground">
-              {next
-                ? nextInProgress
-                  ? `You’re on shift now — ${positionName(next.positionId)} at ${locationName(
-                      next.locationId,
-                    )} until ${minutesToLabel(next.end)}.`
-                  : `Your next shift is ${relativeTime(nextStart!)} — ${positionName(
-                      next.positionId,
-                    )} at ${locationName(next.locationId)}.`
-                : 'You have no upcoming shifts scheduled. Enjoy the break!'}
-            </p>
-            {(me.streak > 4 || staffWarning) && (
-              <div className="mt-4 flex flex-wrap items-center gap-2">
-                {me.streak > 4 && (
-                  <div className="inline-flex items-center gap-1.5 rounded-full bg-dept-kitchen/12 px-3 py-1 text-[13px] font-semibold text-dept-kitchen">
-                    <Flame className="h-4 w-4" /> {me.streak}-shift punctuality streak
-                  </div>
-                )}
-                {staffWarning && (
-                  <div className="inline-flex items-center gap-1.5 rounded-full bg-warning/12 px-3 py-1 text-[13px] font-semibold text-warning">
-                    <AlertTriangle className="h-4 w-4" /> {staffWarning}
-                  </div>
-                )}
-              </div>
-            )}
-          </div>
-
-          {/* Weather */}
-          <div className="flex items-center gap-4 rounded-2xl border border-border bg-background/50 p-4 backdrop-blur">
-            <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-gradient-to-br from-amber-300 to-orange-400 text-white shadow-soft">
-              <Sun className="h-7 w-7" />
-            </div>
-            <div>
-              <p className="text-2xl font-bold tabular">72°</p>
-              <p className="text-xs text-muted-foreground">Sunny · San Francisco</p>
-              <div className="mt-1 flex items-center gap-3 text-[11px] text-muted-foreground">
-                <span className="inline-flex items-center gap-1"><Wind className="h-3 w-3" /> 8mph</span>
-                <span className="inline-flex items-center gap-1"><Droplets className="h-3 w-3" /> 41%</span>
-                <span className="inline-flex items-center gap-1"><Cloud className="h-3 w-3" /> Clear</span>
-              </div>
-            </div>
-          </div>
+    <div className="dash">
+      <header className="dash-greeting">
+        <div>
+          <p className="dash-eyebrow dash-dateline">
+            <span /> <time dateTime={today}>{format(now, 'EEEE, MMMM d, yyyy')}</time>
+          </p>
+          <h1>
+            {greeting}
+            {me?.firstName ? `, ${me.firstName}` : ''}.
+          </h1>
         </div>
-      </motion.div>
-
-      {/* Quick actions */}
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-        {quickActions.map((a, i) => (
-          <Magnetic key={a.label} strength={0.22}>
-            <motion.button
-              initial={{ opacity: 0, y: 10 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ ...spring, delay: 0.04 * i }}
-              onClick={() => navigate(a.to)}
-              className="group flex w-full items-center gap-3 rounded-2xl border border-border bg-card p-4 text-left shadow-card transition-all hover:-translate-y-0.5 hover:shadow-elevated"
-            >
-              <span className={cn('flex h-11 w-11 items-center justify-center rounded-xl bg-gradient-to-br text-white shadow-soft', a.tint)}>
-                <a.icon className="h-5 w-5" />
-              </span>
-              <span className="text-sm font-semibold leading-tight">{a.label}</span>
-              <ArrowRight className="ml-auto h-4 w-4 text-muted-foreground opacity-0 transition-all group-hover:translate-x-0.5 group-hover:opacity-100" />
-            </motion.button>
-          </Magnetic>
-        ))}
-      </div>
-
-      {/* Stat cards */}
-      <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
-        {/* Next shift */}
-        <Card className="p-5">
-          <div className="flex items-center justify-between">
-            <p className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Next shift</p>
-            <Clock className="h-4 w-4 text-primary" />
-          </div>
-          {next ? (
-            <Link to="/schedule" className="mt-3 block">
-              <p className="text-2xl font-bold tracking-tight">
-                {new Date(`${next.date}T00:00`).toLocaleDateString('en-US', { weekday: 'short' })} ·{' '}
-                {minutesToLabel(next.start)}
-              </p>
-              <p className="mt-1 text-sm text-muted-foreground">
-                {positionName(next.positionId)} · {locationName(next.locationId)}
-              </p>
-              <p className="mt-3 inline-flex items-center gap-1 text-xs font-medium text-primary">
-                {shiftHours(next).toFixed(1)}h shift <ChevronRight className="h-3 w-3" />
-              </p>
-            </Link>
-          ) : (
-            <p className="mt-4 text-sm text-muted-foreground">Nothing scheduled.</p>
-          )}
-        </Card>
-
-        {/* Weekly hours */}
-        <Card className="flex items-center gap-4 p-5">
-          <Ring
-            value={myWeekHours}
-            max={me.availability.preferred}
-            size={72}
-            label={formatHours(myWeekHours, true)}
-            sublabel={`/ ${me.availability.preferred}h`}
-          />
-          <div>
-            <p className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">This week</p>
-            <p className="mt-1 text-lg font-bold"><CountUp value={myWeekHours} format={(n) => formatHours(n)} /></p>
-            <p className="text-xs text-muted-foreground">
-              {myWeekHours >= me.availability.preferred ? 'Target reached 🎯' : `${formatHours(me.availability.preferred - myWeekHours)} to goal`}
-            </p>
-          </div>
-        </Card>
-
-        {/* Available shifts */}
-        <Link to="/marketplace">
-          <Card hover className="h-full p-5">
-            <div className="flex items-center justify-between">
-              <p className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Open shifts</p>
-              <Store className="h-4 w-4 text-dept-bar" />
-            </div>
-            <p className="mt-3 text-3xl font-bold tabular"><CountUp value={open.length} /></p>
-            <p className="mt-1 text-sm text-muted-foreground">available to pick up nearby</p>
-            <p className="mt-3 inline-flex items-center gap-1 text-xs font-medium text-dept-bar">
-              Browse marketplace <ChevronRight className="h-3 w-3" />
-            </p>
-          </Card>
+        <Link className="dash-clock-link" to="/clock">
+          <Timer size={16} />
+          Time clock
+          <ArrowUpRight size={14} />
         </Link>
+      </header>
 
-        {/* Estimated earnings */}
-        <Card className="p-5">
-          <div className="flex items-center justify-between">
-            <p className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Est. earnings</p>
-            <DollarSign className="h-4 w-4 text-dept-support" />
-          </div>
-          <p className="mt-3 text-3xl font-bold tabular"><CountUp value={weekEarnings} format={(n) => currency(n)} /></p>
-          <p className="mt-1 text-sm text-muted-foreground">this week · {currency(todayEarnings)} today</p>
-          <div className="mt-3">
-            <Progress value={myWeekHours} max={me.availability.max} tone="success" />
-          </div>
-        </Card>
+      <div className="dash-grid">
+        <NextShift next={next} now={now} showPhoto={isDemoCompany} />
+        <WeekSummary entries={entries} employee={me} />
       </div>
 
-      <div className="grid gap-6 lg:grid-cols-3">
-        {/* Left: upcoming + calendar strip */}
-        <div className="space-y-6 lg:col-span-2">
-          {/* Week strip */}
-          <Card className="p-5">
-            <div className="mb-4 flex items-center justify-between">
-              <h3 className="text-[15px] font-semibold tracking-tight">Your week</h3>
-              <Link to="/schedule" className="inline-flex items-center gap-1 text-xs font-medium text-primary">
-                Full schedule <ArrowRight className="h-3 w-3" />
+      {(overlap || overMax) && (
+        <Link className="dash-warning" to="/schedule">
+          <TriangleAlert size={17} />
+          <span>
+            {[overlap && 'Overlapping shifts', overMax && 'Hours above your weekly maximum']
+              .filter(Boolean)
+              .join(' · ')}
+          </span>
+          <ArrowRight size={15} />
+        </Link>
+      )}
+
+      <div className="dash-grid dash-lower">
+        <Roster mine={mine} today={today} />
+        <div className="dash-stack">
+          <section className="dash-panel dash-actions" aria-labelledby="dash-actions-title">
+            <h2 id="dash-actions-title">Quick actions</h2>
+            {[
+              {
+                to: '/marketplace',
+                Icon: ShoppingBag,
+                label: 'Pick up a shift',
+                detail: plural(open, 'opening'),
+                color: 'sage',
+              },
+              { to: '/swaps', Icon: Repeat2, label: 'Offer a shift', detail: '', color: 'gold' },
+              { to: '/leave?tab=new', Icon: CalendarPlus, label: 'Request leave', detail: '', color: 'clay' },
+            ].map(({ to, Icon, label, detail, color }) => (
+              <Link key={to} className="dash-action" to={to}>
+                <span className={`dash-action-icon ${color}`}>
+                  <Icon size={17} />
+                </span>
+                <strong>{label}</strong>
+                {detail && <small>{detail}</small>}
+                <ChevronRight size={15} className="dash-row-end" />
+              </Link>
+            ))}
+          </section>
+          <section className="dash-panel dash-team" aria-labelledby="dash-team-title">
+            <div className="dash-section-header">
+              <h2 id="dash-team-title">On shift now</h2>
+              <Link className="dash-text-link" to="/whos-working">
+                View team <ArrowUpRight size={13} />
               </Link>
             </div>
-            <div className="grid grid-cols-7 gap-1.5">
-              {week.map((d) => {
-                const mine = shiftsOn(shifts, d).filter((s) => s.employeeId === me.id)
-                const date = new Date(`${d}T00:00`)
-                const today = d === iso(now)
-                return (
-                  <button
-                    key={d}
-                    onClick={() => navigate('/schedule')}
-                    className={cn(
-                      'flex flex-col items-center gap-1 rounded-xl border p-2 transition-colors',
-                      today ? 'border-primary bg-primary/5' : 'border-transparent hover:bg-secondary/60',
-                    )}
-                  >
-                    <span className="text-[10px] font-medium uppercase text-muted-foreground">
-                      {date.toLocaleDateString('en-US', { weekday: 'short' })}
-                    </span>
-                    <span className={cn('text-lg font-bold tabular', today && 'text-primary')}>{date.getDate()}</span>
-                    <span className="flex h-1.5 items-center gap-0.5">
-                      {mine.slice(0, 3).map((s) => (
-                        <span key={s.id} className="h-1.5 w-1.5 rounded-full bg-primary" />
-                      ))}
-                      {mine.length === 0 && <span className="h-1.5 w-1.5 rounded-full bg-border" />}
-                    </span>
-                  </button>
-                )
-              })}
-            </div>
-          </Card>
-
-          {/* Upcoming shifts */}
-          <Card className="p-5">
-            <div className="mb-4 flex items-center justify-between">
-              <h3 className="text-[15px] font-semibold tracking-tight">Upcoming shifts</h3>
-              <span className="text-xs text-muted-foreground">{upcoming.length} scheduled</span>
-            </div>
-            <div className="space-y-2.5">
-              {upcoming.length ? (
-                upcoming.map((s) => (
-                  <ShiftListItem
-                    key={s.id}
-                    shift={s}
-                    showPay
-                    onClick={() => navigate('/schedule')}
-                    right={
-                      <span className="ml-2 rounded-lg bg-secondary px-2 py-1 text-[11px] font-medium text-muted-foreground">
-                        {new Date(`${s.date}T00:00`).toLocaleDateString('en-US', { weekday: 'short', day: 'numeric' })}
-                      </span>
-                    }
-                  />
-                ))
-              ) : (
-                <p className="py-6 text-center text-sm text-muted-foreground">No upcoming shifts.</p>
-              )}
-            </div>
-          </Card>
-        </div>
-
-        {/* Right: working now + pending + announcements */}
-        <div className="space-y-6">
-          {/* Team currently working */}
-          <Card className="p-5">
-            <div className="mb-3 flex items-center justify-between">
-              <h3 className="text-[15px] font-semibold tracking-tight">On shift now</h3>
-              <Link to="/whos-working" className="text-xs font-medium text-primary">
-                See all
-              </Link>
-            </div>
-            {working.length ? (
-              <div className="space-y-2.5">
-                {working.slice(0, 5).map(({ shift, employee }) => (
-                  <div key={shift.id} className="flex items-center gap-3">
-                    <Avatar src={employee.avatar} name={employee.name} size="sm" status="working" />
-                    <div className="min-w-0 flex-1">
-                      <p className="truncate text-sm font-medium">{employee.name}</p>
-                      <p className="truncate text-xs text-muted-foreground">
-                        {positionName(employee.positionId)} · until {minutesToLabel(shift.end)}
-                      </p>
+            {team.length ? (
+              <ul>
+                {team.slice(0, 3).map(({ shift, employee }) => (
+                  <li key={employee.id}>
+                    <Avatar name={employee.name} size="sm" />
+                    <div>
+                      <strong>{employee.name}</strong>
+                      <span>{positionName(shift.positionId)}</span>
                     </div>
-                  </div>
+                    <small>Until {minutesToLabel(shift.end)}</small>
+                  </li>
                 ))}
-              </div>
+              </ul>
             ) : (
-              <p className="py-4 text-center text-sm text-muted-foreground">No one is clocked in right now.</p>
+              <p className="dash-empty">
+                <Users size={16} /> No one is scheduled right now.
+              </p>
             )}
-          </Card>
+          </section>
+        </div>
+      </div>
 
-          {/* Pending requests (manager) */}
-          {pendingCount > 0 && (
-            <Card className="p-5">
-              <div className="mb-3 flex items-center justify-between">
-                <h3 className="text-[15px] font-semibold tracking-tight">Needs your attention</h3>
-                <span className="flex h-6 min-w-[24px] items-center justify-center rounded-full bg-warning/15 px-1.5 text-xs font-bold text-warning">
-                  {pendingCount}
-                </span>
-              </div>
-              <div className="space-y-2">
-                <Link to="/swaps" className="flex items-center gap-3 rounded-xl p-2 hover:bg-secondary/60">
-                  <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-dept-bar/12 text-dept-bar">
-                    <Repeat2 className="h-4 w-4" />
-                  </span>
-                  <span className="flex-1 text-sm font-medium">{pendingSwaps.length} swap requests</span>
-                  <ChevronRight className="h-4 w-4 text-muted-foreground" />
-                </Link>
-                <Link to="/leave" className="flex items-center gap-3 rounded-xl p-2 hover:bg-secondary/60">
-                  <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-dept-floor/12 text-dept-floor">
-                    <Plane className="h-4 w-4" />
-                  </span>
-                  <span className="flex-1 text-sm font-medium">{pendingLeaves.length} leave requests</span>
-                  <ChevronRight className="h-4 w-4 text-muted-foreground" />
-                </Link>
-              </div>
-            </Card>
-          )}
-
-          {/* Announcements */}
-          <Card className="p-5">
-            <div className="mb-3 flex items-center justify-between">
-              <h3 className="text-[15px] font-semibold tracking-tight">Announcements</h3>
-              <Megaphone className="h-4 w-4 text-muted-foreground" />
-            </div>
-            <div className="space-y-3">
-              {announcements.slice(0, 3).map((a) => {
-                const author = getEmployee(a.authorId)
-                return (
-                  <div key={a.id} className="rounded-xl border border-border bg-secondary/30 p-3">
-                    <div className="flex items-center gap-2">
-                      {author && <Avatar src={author.avatar} name={author.name} size="xs" />}
-                      <p className="text-xs text-muted-foreground">
-                        {author?.firstName} · {relativeTime(a.createdAt)}
-                      </p>
-                      {a.pinned && (
-                        <span className="ml-auto rounded-full bg-primary/10 px-2 py-0.5 text-[10px] font-semibold text-primary">
-                          Pinned
-                        </span>
-                      )}
-                    </div>
-                    <p className="mt-1.5 text-sm font-semibold leading-snug">{a.title}</p>
-                    <p className="mt-0.5 line-clamp-2 text-xs text-muted-foreground">{a.body}</p>
+      <div className="dash-grid dash-lower">
+        <section className="dash-panel dash-notes" aria-labelledby="dash-notes-title">
+          <div className="dash-section-header">
+            <h2 id="dash-notes-title">Team announcements</h2>
+            <Megaphone size={17} className="dash-muted" />
+          </div>
+          {announcements.length > 0 ? (
+            announcements.slice(0, 3).map((a) => (
+              <details key={a.id}>
+                <summary>
+                  <div>
+                    <strong>{a.title}</strong>
+                    <span>
+                      {getEmployee(a.authorId)?.name ?? 'Team'} · {relativeTime(a.createdAt, now)}
+                    </span>
                   </div>
-                )
-              })}
-            </div>
-          </Card>
-
-          {/* AI nudge */}
-          <Link to="/assistant">
-            <SpotlightCard className="card-base overflow-hidden p-5 transition-shadow hover:shadow-elevated">
-              <div className="flex items-start gap-3">
-                <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-primary to-purple-500 text-white">
-                  <Sparkles className="h-4.5 w-4.5" />
-                </span>
-                <div>
-                  <p className="text-sm font-semibold">Ask Cadence AI</p>
-                  <p className="mt-0.5 text-xs text-muted-foreground">
-                    “Who can cover Friday night?” · “When am I working next?”
-                  </p>
-                </div>
-              </div>
-            </SpotlightCard>
+                  {a.pinned && (
+                    <span className="dash-pin">
+                      <Pin size={12} /> Pinned
+                    </span>
+                  )}
+                  <ChevronRight size={15} className="dash-row-end" />
+                </summary>
+                <p>{a.body}</p>
+              </details>
+            ))
+          ) : (
+            <p className="dash-empty">There are no announcements yet.</p>
+          )}
+        </section>
+        <div className="dash-stack">
+          {pendingSwaps + pendingLeaves + pendingPickups > 0 && (
+            <section className="dash-panel dash-requests" aria-labelledby="dash-requests-title">
+              <h2 id="dash-requests-title">Awaiting review</h2>
+              {pendingPickups > 0 && (
+                <Link to="/marketplace?view=review">
+                  <ShoppingBag size={16} />
+                  {plural(pendingPickups, 'pickup request')}
+                  <ChevronRight size={14} />
+                </Link>
+              )}
+              {pendingSwaps > 0 && (
+                <Link to="/swaps?tab=incoming">
+                  <Repeat2 size={16} />
+                  {plural(pendingSwaps, 'swap request')}
+                  <ChevronRight size={14} />
+                </Link>
+              )}
+              {pendingLeaves > 0 && (
+                <Link to="/leave?tab=team">
+                  <CalendarDays size={16} />
+                  {plural(pendingLeaves, 'leave request')}
+                  <ChevronRight size={14} />
+                </Link>
+              )}
+            </section>
+          )}
+          <Link className="dash-panel dash-assist" to="/assistant">
+            <Sparkles size={18} />
+            <strong>Ask Cadence</strong>
+            <ArrowUpRight size={15} />
           </Link>
         </div>
       </div>
-
-      {/* Footer stat ticker */}
-      <motion.div
-        initial={{ opacity: 0 }}
-        animate={{ opacity: 1 }}
-        className="flex items-center gap-2 rounded-2xl border border-border bg-card p-3 text-xs text-muted-foreground"
-      >
-        <TrendingUp className="h-4 w-4 text-dept-support" />
-        <span>
-          <strong className="text-foreground"><CountUp value={working.length} /></strong> on shift ·{' '}
-          <strong className="text-foreground"><CountUp value={open.length} /></strong> open shifts ·{' '}
-          <strong className="text-foreground"><CountUp value={weekEarnings} format={(n) => currency(n)} /></strong> projected this week
-        </span>
-      </motion.div>
     </div>
   )
 }

@@ -5,6 +5,8 @@ import {
   CHAT_THREADS,
   CURRENT_USER_ID,
   DEMO_COMPANY,
+  DEMO_REFERENCE,
+  getReferenceData,
   LEAVE_REQUESTS,
   NOTIFICATIONS,
   RECOGNITION,
@@ -12,6 +14,9 @@ import {
   SWAP_REQUESTS,
   setReferenceData,
 } from '@/data/mock'
+import { changeDemoWeek, isRosterMonday, type RosterAction, type RosterChanges } from '@/lib/rosterWeek'
+import { pickupIssue, pickupMessages, reviewIssue, type PickupAction, type PickupResult } from '@/lib/pickup'
+import { demoSession, saveDemoWorkspace, type DemoWorkspace } from './demoSession'
 import { isSupabaseEnabled } from '@/lib/supabase'
 import {
   createCompany as apiCreateCompany,
@@ -20,6 +25,8 @@ import {
   fetchCompanies,
   fetchOperational,
   fetchReference,
+  managePickup,
+  manageRosterWeek,
   remote,
   setActiveCompany,
   subscribeOperational,
@@ -57,6 +64,9 @@ export interface ClockState {
   locationId: string | null
 }
 
+const pickupTitles = { request: 'Shift pickup requested', approve: 'Shift pickup approved', decline: 'Shift pickup declined' }
+const pickupStatuses = { request: 'pending', approve: 'confirmed', decline: 'open' } as const
+
 let seq = 0
 const uid = (p: string) => `${p}-${Date.now().toString(36)}-${seq++}`
 let unsubscribe: (() => void) | null = null
@@ -65,6 +75,7 @@ interface StoreState {
   currentUserId: string
   role: Role
   backend: 'mock' | 'supabase'
+  loadError: string | null
   hydrated: boolean
   companies: Company[]
   activeCompanyId: string
@@ -78,9 +89,9 @@ interface StoreState {
   announcements: Announcement[]
   toasts: Toast[]
   clock: ClockState
+  clocksByCompany: Record<string, ClockState>
 
   hydrate: () => Promise<void>
-  startRealtime: () => void
   stopRealtime: () => void
 
   switchCompany: (id: string) => Promise<void>
@@ -91,7 +102,8 @@ interface StoreState {
   addToast: (t: Omit<Toast, 'id'>) => void
   dismissToast: (id: string) => void
 
-  pickUpShift: (shiftId: string) => void
+  pickUpShift: (shiftId: string) => Promise<boolean>
+  decidePickup: (shiftId: string, expectedEmployeeId: string, approve: boolean) => Promise<boolean>
   releaseShift: (shiftId: string) => void
   moveShift: (shiftId: string, newDate: string) => void
   assignShift: (shiftId: string, employeeId: string | null) => void
@@ -111,7 +123,7 @@ interface StoreState {
   sendMessage: (threadId: string, body: string) => void
   readThread: (threadId: string) => void
   addRecognition: (toId: string, message: string) => void
-  publishRoster: () => void
+  changeRosterWeek: (monday: string, action: RosterAction) => Promise<number | null>
 
   clockIn: (locationId: string) => void
   clockOut: () => void
@@ -145,46 +157,141 @@ export const useStore = create<StoreState>()(
         remote.writeAudit(entry)
       }
 
+      const changePickup = async (action: PickupAction, shiftId: string, employeeId: string): Promise<boolean> => {
+        const { activeCompanyId, currentUserId, role, backend, shifts } = get()
+        const reviewing = action !== 'request'
+        if (reviewing && role === 'employee') {
+          get().addToast({ title: pickupMessages.reviewer, kind: 'error' })
+          return false
+        }
+
+        let result: PickupResult
+        if (backend === 'supabase') {
+          try {
+            result = await managePickup(activeCompanyId, shiftId, employeeId, currentUserId, action)
+          } catch (error) {
+            console.error('[supabase] managePickup', error)
+            if (get().activeCompanyId === activeCompanyId) {
+              get().addToast({ title: 'Couldn’t confirm the change', description: 'Refresh the roster before trying again.', kind: 'error' })
+            }
+            return false
+          }
+          if (get().activeCompanyId !== activeCompanyId || get().currentUserId !== currentUserId) return false
+          // A refresh that started before the receipt may still contain the old shift.
+          ++refreshVersion
+        } else {
+          const shift = shifts.find((s) => s.id === shiftId)
+          const actor = getEmployee(currentUserId)
+          const employee = getEmployee(employeeId)
+          if (!employee || !actor || (reviewing && actor.role === 'employee')) {
+            get().addToast({ title: reviewing ? pickupMessages.reviewer : pickupMessages.employee, kind: 'error' })
+            return false
+          }
+          if (!reviewing && shift?.status === 'pending' && shift.employeeId === employeeId) return true
+          const issue = reviewing
+            ? reviewIssue(shift, shifts, employeeId, action === 'approve')
+            : pickupIssue(shift, shifts, employeeId)
+          if (!shift || issue) {
+            get().addToast({ title: issue ?? pickupMessages.unavailable, kind: 'error' })
+            return false
+          }
+          const createdAt = new Date().toISOString()
+          const title = pickupTitles[action]
+          const summary = `${title} · ${employee.name} · ${positionName(shift.positionId)} · ${shift.date}`
+          result = {
+            shift: { ...shift, status: pickupStatuses[action], employeeId: action === 'decline' ? null : employeeId },
+            notification: {
+              id: uid('n'), kind: action === 'approve' ? 'shift-approved' : 'shift-picked',
+              title, body: summary, actorId: currentUserId, createdAt, read: false,
+            },
+            audit: {
+              id: uid('au'), companyId: activeCompanyId, entity: 'shift', entityId: shiftId,
+              action: 'shift.pickup', actorId: currentUserId, summary, createdAt,
+            },
+          }
+        }
+
+        const { shift, notification, audit, issue } = result
+        set((s) => ({
+          shifts: shift ? s.shifts.map((item) => item.id === shift.id ? shift : item) : s.shifts,
+          notifications: notification ? [notification, ...s.notifications.filter((item) => item.id !== notification.id)] : s.notifications,
+          audit: audit ? [audit, ...s.audit.filter((item) => item.id !== audit.id)].slice(0, 200) : s.audit,
+        }))
+        get().addToast({ title: issue ?? pickupTitles[action], kind: issue ? 'error' : 'success' })
+        return !issue
+      }
+
+      let loadVersion = 0
+      let refreshVersion = 0
+      let syncFailed = false
+
       const refreshOps = async () => {
-        const cid = get().activeCompanyId
-        const [ops, audit] = await Promise.all([fetchOperational(cid), fetchAudit(cid)])
-        if (ops) set({ ...ops, audit })
+        const companyId = get().activeCompanyId
+        const version = ++refreshVersion
+        try {
+          const [ops, audit] = await Promise.all([fetchOperational(companyId), fetchAudit(companyId)])
+          if (version !== refreshVersion || companyId !== get().activeCompanyId) return
+          if (ops) set({ ...ops, audit })
+          syncFailed = false
+        } catch {
+          if (version !== refreshVersion || companyId !== get().activeCompanyId || syncFailed) return
+          syncFailed = true
+          get().addToast({ title: 'Couldn’t refresh the roster', description: 'Your last loaded schedule is still available.', kind: 'warning' })
+        }
       }
 
       const restartRealtime = () => {
+        ++refreshVersion
         unsubscribe?.()
-        unsubscribe = null
-        if (!isSupabaseEnabled) return
-        unsubscribe = subscribeOperational(get().activeCompanyId, () => refreshOps())
+        syncFailed = false
+        unsubscribe = isSupabaseEnabled ? subscribeOperational(get().activeCompanyId, refreshOps) : null
       }
 
-      const loadCompany = async (company: Company) => {
-        const [ref, ops, audit] = await Promise.all([
-          fetchReference(company.id),
-          fetchOperational(company.id),
-          fetchAudit(company.id),
-        ])
-        // Only adopt this company's identity if we actually loaded its team —
-        // otherwise keep the current (valid) user so pages never see a missing user.
-        const emps = ref && ref.employees.length ? ref.employees : null
-        if (emps) setReferenceData(ref!)
-        const validUser =
-          emps?.find((e) => e.id === company.ownerEmployeeId)?.id ?? emps?.[0]?.id ?? get().currentUserId
+      const demoSeed: DemoWorkspace = {
+        company: DEMO_COMPANY, reference: DEMO_REFERENCE, shifts: SHIFTS, swaps: SWAP_REQUESTS,
+        leaves: LEAVE_REQUESTS, notifications: NOTIFICATIONS, announcements: ANNOUNCEMENTS,
+        threads: CHAT_THREADS, recognition: RECOGNITION, audit: [], clock: initialClock,
+      }
+
+      const applyWorkspace = (workspace: DemoWorkspace, companies: Company[]) => {
+        const { reference, company, ...data } = workspace
+        const user = reference.employees.find((e) => e.id === company.ownerEmployeeId) ?? reference.employees[0]
+        if (!user) throw new Error('This workspace has no employee roster. Load its seed data, then try again.')
+        const previous = get()
+        setReferenceData(reference)
         setActiveCompany(company.id)
         set({
-          activeCompanyId: company.id,
-          currentUserId: validUser,
-          audit,
-          ...(ops ?? {}),
+          ...data, companies, currentUserId: user.id, activeCompanyId: company.id, hydrated: true, loadError: null,
+          clocksByCompany: { ...previous.clocksByCompany, [previous.activeCompanyId]: previous.clock },
         })
         restartRealtime()
+      }
+
+      const loadCompany = async (company: Company, companies: Company[], version: number) => {
+        if (!isSupabaseEnabled) {
+          const workspace = demoSession.workspaces[company.id] ?? {
+            ...demoSeed, clock: company.id === get().activeCompanyId ? get().clock : initialClock,
+          }
+          applyWorkspace(workspace, companies)
+          return true
+        }
+        const [reference, ops, audit] = await Promise.all([
+          fetchReference(company.id), fetchOperational(company.id), fetchAudit(company.id),
+        ])
+        if (version !== loadVersion) return false
+        if (!reference || !ops) throw new Error('Unable to load workspace')
+        const state = get()
+        const clock = company.id === state.activeCompanyId ? state.clock : state.clocksByCompany[company.id] ?? initialClock
+        applyWorkspace({ reference, company, ...ops, audit, clock }, companies)
+        return true
       }
 
       return {
         currentUserId: CURRENT_USER_ID,
         role: 'manager',
         backend: isSupabaseEnabled ? 'supabase' : 'mock',
-        hydrated: !isSupabaseEnabled,
+        loadError: null,
+        hydrated: false,
         companies: [DEMO_COMPANY],
         activeCompanyId: 'c-demo',
         audit: [],
@@ -197,77 +304,85 @@ export const useStore = create<StoreState>()(
         announcements: ANNOUNCEMENTS,
         toasts: [],
         clock: initialClock,
+        clocksByCompany: {},
 
         hydrate: async () => {
-          if (!isSupabaseEnabled) {
-            set({ companies: [DEMO_COMPANY], hydrated: true })
-            return
+          const version = ++loadVersion
+          set({ loadError: null })
+          try {
+            const companies = isSupabaseEnabled ? await fetchCompanies()
+              : [DEMO_COMPANY, ...Object.values(demoSession.workspaces).map((w) => w.company).filter((c) => c.id !== DEMO_COMPANY.id)]
+            if (version !== loadVersion) return
+            if (!companies.length) throw new Error('No workspaces found. Apply the database migrations and seed the roster, then try again.')
+            const preferred = isSupabaseEnabled ? get().activeCompanyId : demoSession.activeId
+            await loadCompany(companies.find((c) => c.id === preferred) ?? companies[0], companies, version)
+          } catch (error) {
+            if (version === loadVersion) set({ hydrated: false, loadError: error instanceof Error ? error.message : 'Check the connection and Supabase configuration, then try again.' })
           }
-          const companies = await fetchCompanies()
-          if (!companies.length) {
-            set({ hydrated: true })
-            return
-          }
-          const active = companies.find((c) => c.id === get().activeCompanyId) ?? companies[0]
-          await loadCompany(active)
-          set({ companies, hydrated: true })
         },
-        startRealtime: () => restartRealtime(),
         stopRealtime: () => {
+          ++loadVersion
+          ++refreshVersion
           unsubscribe?.()
           unsubscribe = null
         },
 
         switchCompany: async (id) => {
-          const company = get().companies.find((c) => c.id === id)
-          if (!company || id === get().activeCompanyId) return
-          await loadCompany(company)
-          get().addToast({ title: `Switched to ${company.name}`, kind: 'info' })
+          const { companies, activeCompanyId } = get()
+          const version = ++loadVersion
+          const company = companies.find((c) => c.id === id)
+          if (!company || id === activeCompanyId) return
+          try {
+            if (await loadCompany(company, companies, version)) {
+              get().addToast({ title: `Switched to ${company.name}`, kind: 'info' })
+            }
+          } catch {
+            if (version === loadVersion) get().addToast({ title: 'Couldn’t open that workspace', description: 'Check its roster and try again.', kind: 'error' })
+          }
         },
 
         createCompany: async (name) => {
-          const starter = await apiCreateCompany(name)
-          const c = starter.company
-          setReferenceData(starter.reference)
-          setActiveCompany(c.id)
-          const welcome: AppNotification = {
-            id: uid('n'),
-            kind: 'announcement',
-            title: 'Welcome to Cadence',
-            body: `“${c.name}” is ready. Add your team, then build your first schedule.`,
-            createdAt: new Date().toISOString(),
-            read: false,
+          const version = ++loadVersion
+          try {
+            const { company, reference, shifts, welcome, auditEntry } = await apiCreateCompany(name)
+            const companies = [...get().companies.filter((c) => c.id !== company.id), company]
+            const workspace = {
+              company, reference, shifts, audit: [auditEntry], notifications: [welcome],
+              swaps: [], leaves: [], threads: [], recognition: [], announcements: [], clock: initialClock,
+            }
+            if (version === loadVersion) {
+              applyWorkspace(workspace, companies)
+              get().addToast({ title: `${company.name} is ready`, description: `Invite code ${company.joinCode}`, kind: 'success' })
+            } else {
+              if (!isSupabaseEnabled) demoSession.workspaces[company.id] = workspace
+              set({ companies })
+            }
+            return company
+          } catch {
+            get().addToast({ title: 'Couldn’t create the workspace', description: 'Check your connection and database migrations.', kind: 'error' })
+            return null
           }
-          const entry: AuditEntry = {
-            id: uid('au'), companyId: c.id, actorId: c.ownerEmployeeId, action: 'company.create',
-            entity: 'company', entityId: c.id, summary: `Created workspace “${c.name}”`, createdAt: new Date().toISOString(),
-          }
-          set((s) => ({
-            companies: [...s.companies.filter((x) => x.id !== c.id), c],
-            activeCompanyId: c.id,
-            currentUserId: c.ownerEmployeeId ?? CURRENT_USER_ID,
-            shifts: starter.shifts,
-            swaps: [], leaves: [], notifications: [welcome], threads: [], recognition: [], announcements: [], audit: [entry],
-          }))
-          remote.writeAudit(entry)
-          restartRealtime()
-          get().addToast({ title: `${c.name} is ready 🎉`, description: `Invite teammates with code ${c.joinCode}`, kind: 'success' })
-          return c
         },
 
         joinCompany: async (code) => {
-          const company = await apiJoinCompany(code)
-          if (!company) {
-            get().addToast({ title: 'No workspace found', description: 'Double-check the invite code.', kind: 'error' })
+          const version = ++loadVersion
+          try {
+            const normalized = code.trim().toUpperCase()
+            const company = isSupabaseEnabled ? await apiJoinCompany(normalized) : get().companies.find((c) => c.joinCode === normalized)
+            if (version !== loadVersion) return null
+            if (!company) {
+              get().addToast({ title: 'No workspace found', description: 'Double-check the invite code.', kind: 'error' })
+              return null
+            }
+            const companies = get().companies.some((c) => c.id === company.id) ? get().companies : [...get().companies, company]
+            if (!await loadCompany(company, companies, version)) return null
+            logAudit('member.join', 'company', company.id, `Joined ${company.name}`)
+            get().addToast({ title: `Joined ${company.name}`, kind: 'success' })
+            return company
+          } catch {
+            if (version === loadVersion) get().addToast({ title: 'Couldn’t join that workspace', kind: 'error' })
             return null
           }
-          if (!get().companies.find((c) => c.id === company.id)) {
-            set((s) => ({ companies: [...s.companies, company] }))
-          }
-          await loadCompany(company)
-          logAudit('member.join', 'company', company.id, `Joined ${company.name}`)
-          get().addToast({ title: `Joined ${company.name}`, kind: 'success' })
-          return company
         },
 
         setRole: (role) => set({ role }),
@@ -279,26 +394,8 @@ export const useStore = create<StoreState>()(
         },
         dismissToast: (id) => set((s) => ({ toasts: s.toasts.filter((x) => x.id !== id) })),
 
-        pickUpShift: (shiftId) => {
-          const me = get().currentUserId
-          const shift = get().shifts.find((s) => s.id === shiftId)
-          const note: AppNotification = {
-            id: uid('n'),
-            kind: 'shift-picked',
-            title: 'Shift pick-up requested',
-            body: 'You requested an open shift. Awaiting manager approval.',
-            createdAt: new Date().toISOString(),
-            read: false,
-          }
-          set((s) => ({
-            shifts: s.shifts.map((sh) => (sh.id === shiftId ? { ...sh, employeeId: me, status: 'pending' as const } : sh)),
-            notifications: [note, ...s.notifications],
-          }))
-          get().addToast({ title: 'Shift request sent', description: 'Your manager will confirm shortly.', kind: 'success' })
-          remote.updateShift(shiftId, { employee_id: me, status: 'pending' })
-          remote.insertNotification(note)
-          logAudit('shift.pickup', 'shift', shiftId, `Requested a ${shift ? positionName(shift.positionId) : ''} shift`.trim())
-        },
+        pickUpShift: (shiftId) => changePickup('request', shiftId, get().currentUserId),
+        decidePickup: (shiftId, employeeId, approve) => changePickup(approve ? 'approve' : 'decline', shiftId, employeeId),
 
         releaseShift: (shiftId) => {
           set((s) => ({
@@ -420,9 +517,53 @@ export const useStore = create<StoreState>()(
           remote.insertRecognition(row)
         },
 
-        publishRoster: () => {
-          get().addToast({ title: 'Roster published', description: 'The team has been notified.', kind: 'success' })
-          logAudit('shift.publish', 'roster', null, 'Published the roster')
+        changeRosterWeek: async (monday, action) => {
+          const { activeCompanyId, currentUserId, backend, shifts, role } = get()
+          const actor = getEmployee(currentUserId)
+          if (!isRosterMonday(monday) || role === 'employee' || !actor || actor.role === 'employee') {
+            get().addToast({ title: 'A workspace manager and a valid roster week are required.', kind: 'error' })
+            return null
+          }
+          let result: RosterChanges
+          if (backend === 'supabase') {
+            try {
+              result = await manageRosterWeek(activeCompanyId, currentUserId, monday, action)
+            } catch {
+              if (get().activeCompanyId === activeCompanyId) {
+                get().addToast({ title: 'Couldn’t update the roster', description: 'Check your connection and try again.', kind: 'error' })
+              }
+              return null
+            }
+            if (get().activeCompanyId !== activeCompanyId || get().currentUserId !== currentUserId) return null
+            ++refreshVersion
+          } else {
+            const changed = changeDemoWeek(shifts, monday, action, () => uid('shift'))
+            result = { shifts: changed }
+            if (changed.length) {
+              const createdAt = new Date().toISOString()
+              const summary = `${action === 'copy' ? 'Copied' : 'Published'} ${changed.length} ${changed.length === 1 ? 'shift' : 'shifts'} for the week of ${monday}.`
+              result.audit = { id: uid('au'), companyId: activeCompanyId, actorId: currentUserId,
+                action: 'shift.' + action, entity: 'roster', entityId: monday, summary, createdAt }
+              if (action === 'publish') result.notification = { id: uid('n'), actorId: currentUserId,
+                kind: 'roster', title: 'Roster published', body: summary, createdAt, read: false }
+            }
+          }
+          const changes = new Map(result.shifts.map((shift) => [shift.id, shift]))
+          if (changes.size) {
+            set((s) => ({
+              shifts: [...s.shifts.filter((shift) => !changes.has(shift.id)), ...result.shifts],
+              audit: result.audit ? [result.audit, ...s.audit.filter((e) => e.id !== result.audit!.id)].slice(0, 200) : s.audit,
+              notifications: result.notification ? [result.notification, ...s.notifications.filter((n) => n.id !== result.notification!.id)] : s.notifications,
+            }))
+          }
+          const count = changes.size
+          get().addToast({
+            title: action === 'copy'
+              ? `${count} draft ${count === 1 ? 'shift' : 'shifts'} copied`
+              : `${count} ${count === 1 ? 'shift' : 'shifts'} published`,
+            description: `Week beginning ${monday}`, kind: count ? 'success' : 'info',
+          })
+          return count
         },
 
         clockIn: (locationId) => {
@@ -450,7 +591,22 @@ export const useStore = create<StoreState>()(
       version: 5,
       storage: createJSONStorage(() => localStorage),
       migrate: (persisted) => persisted as Partial<StoreState>,
-      partialize: (s) => ({ role: s.role, clock: s.clock, activeCompanyId: s.activeCompanyId }),
+      partialize: (s) => isSupabaseEnabled
+        ? { role: s.role, clock: s.clock, activeCompanyId: s.activeCompanyId, clocksByCompany: s.clocksByCompany }
+        : { role: s.role },
     },
   ),
 )
+
+// Keep demo edits through a reload and never cache a connected roster in browser storage.
+if (!isSupabaseEnabled) {
+  useStore.subscribe((state, previous) => {
+    if (!state.hydrated || state.backend !== 'mock') return
+    const keys = ['activeCompanyId', 'companies', 'audit', 'clock', 'shifts', 'notifications', 'swaps', 'leaves', 'threads', 'recognition', 'announcements'] as const
+    if (previous.hydrated && keys.every((key) => state[key] === previous[key])) return
+    const company = state.companies.find((item) => item.id === state.activeCompanyId)
+    if (!company) return
+    const { shifts, swaps, leaves, threads, recognition, notifications, announcements, audit, clock } = state
+    saveDemoWorkspace({ company, reference: getReferenceData(), shifts, swaps, leaves, threads, recognition, notifications, announcements, audit, clock })
+  })
+}

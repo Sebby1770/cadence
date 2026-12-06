@@ -3,16 +3,20 @@
   "private": true,
   "version": "1.2.0",
   "type": "module",
-  "description": "Cadence — a premium employee scheduling & shift marketplace platform",
+  "description": "Cadence — employee scheduling and shift marketplace",
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
     "preview": "vite preview",
     "lint": "tsc -b --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "seed:generate": "tsx --tsconfig tsconfig.app.json scripts/gen-seed.ts",
+    "seed:apply": "tsx --env-file-if-exists=.env --tsconfig tsconfig.app.json scripts/seed-apply.ts"
   },
   "dependencies": {
     "@dnd-kit/core": "^6.3.1",
+    "@fontsource-variable/dm-sans": "5.3.0",
+    "@fontsource-variable/fraunces": "5.3.0",
     "@supabase/supabase-js": "^2.110.0",
     "clsx": "^2.1.1",
     "date-fns": "^3.6.0",
@@ -20,7 +24,7 @@
     "lucide-react": "^0.427.0",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
-    "react-router-dom": "^6.26.1",
+    "react-router-dom": "7.18.7",
     "recharts": "^2.12.7",
     "tailwind-merge": "^2.5.2",
     "zustand": "^4.5.5"
@@ -29,12 +33,16 @@
     "@types/node": "^20.14.15",
     "@types/react": "^18.3.4",
     "@types/react-dom": "^18.3.0",
-    "@vitejs/plugin-react": "^4.3.1",
+    "@vitejs/plugin-react": "5.2.0",
     "autoprefixer": "^10.4.20",
     "postcss": "^8.4.41",
     "tailwindcss": "^3.4.10",
     "typescript": "^5.5.4",
-    "vite": "^5.4.2",
-    "vitest": "^2.1.9"
+    "vite": "7.3.8",
+    "vitest": "4.1.12",
+    "tsx": "4.23.15"
+  },
+  "engines": {
+    "node": ">=22.12.0"
   }
 }

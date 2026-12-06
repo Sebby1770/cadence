@@ -37,6 +37,7 @@ export function ShiftChip({ shift, onClick, compact }: { shift: Shift; onClick?:
     >
       <div className="flex items-center gap-1 font-semibold">
         <span className="tabular">{minutesToLabel(shift.start)}</span>
+        {shift.status === 'draft' && <span className="ml-auto rounded bg-card px-1 text-[9px] text-foreground">Draft</span>}
       </div>
       {!compact && (
         <div className="mt-0.5 flex items-center gap-1 text-foreground/80">

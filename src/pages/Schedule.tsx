@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useNavigate, useSearchParams } from 'react-router-dom'
+import { addMonths, isValid, parseISO } from 'date-fns'
 import {
   DndContext,
   DragOverlay,
@@ -14,6 +15,7 @@ import {
   type DragStartEvent,
 } from '@dnd-kit/core'
 import { ChevronLeft, ChevronRight, Send, Copy, Filter, MapPin, Clock, Users, Wand2, Rows3 } from 'lucide-react'
+import type { RosterAction } from '@/lib/rosterWeek'
 import { useStore } from '@/store/useStore'
 import { useNow } from '@/hooks/useNow'
 import { DEPARTMENTS, LOCATIONS } from '@/data/mock'
@@ -31,6 +33,7 @@ import { cn, currency, minutesToLabel } from '@/lib/utils'
 import { addDays, iso, weekDates, weekRangeLabel, monthLabel, startOfWeek } from '@/lib/dates'
 import { Avatar, Badge, Button, Card, DeptDot, Modal, Segmented } from '@/components/ui'
 import { ShiftChip } from '@/components/shared/ShiftBits'
+import { PickupDialog } from '@/components/marketplace/PickupDialog'
 import { PageHeader, PageShell } from '@/components/layout/PageHeader'
 
 type View = 'day' | 'week' | 'month'
@@ -41,14 +44,21 @@ export default function Schedule() {
   const shifts = useStore((s) => s.shifts)
   const role = useStore((s) => s.role)
   const currentUserId = useStore((s) => s.currentUserId)
-  const pickUpShift = useStore((s) => s.pickUpShift)
   const moveShift = useStore((s) => s.moveShift)
-  const publishRoster = useStore((s) => s.publishRoster)
-  const addToast = useStore((s) => s.addToast)
+  const changeRosterWeek = useStore((s) => s.changeRosterWeek)
+  const [weekAction, setWeekAction] = useState<RosterAction | null>(null)
 
-  const isManager = role === 'manager' || role === 'admin'
+  const isManager = role !== 'employee' && ['manager', 'admin'].includes(getEmployee(currentUserId)?.role ?? '')
   const [view, setView] = useState<View>('week')
-  const [cursor, setCursor] = useState(() => new Date())
+  const [params, setParams] = useSearchParams()
+  const dateParam = params.get('date') ?? ''
+  const target = /^\d{4}-\d{2}-\d{2}$/.test(dateParam) ? parseISO(dateParam) : now
+  const cursor = isValid(target) ? target : now
+  const setCursor = (date: Date) => {
+    const next = new URLSearchParams(params)
+    next.set('date', iso(date))
+    setParams(next, { replace: true })
+  }
   const [dept, setDept] = useState<'all' | DeptKey>('all')
   const [loc, setLoc] = useState<'all' | string>('all')
   const [myOnly, setMyOnly] = useState(false)
@@ -71,7 +81,7 @@ export default function Schedule() {
   )
 
   const step = (dir: number) =>
-    setCursor((c) => addDays(c, dir * (view === 'month' ? 30 : view === 'week' ? 7 : 1)))
+    setCursor(view === 'month' ? addMonths(cursor, dir) : addDays(cursor, dir * (view === 'week' ? 7 : 1)))
 
   const rangeLabel =
     view === 'month'
@@ -81,6 +91,15 @@ export default function Schedule() {
         : cursor.toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' })
 
   const week = weekDates(cursor)
+  const updateWeek = async (action: RosterAction) => {
+    if (weekAction) return
+    setWeekAction(action)
+    try {
+      await changeRosterWeek(week[0], action)
+    } finally {
+      setWeekAction(null)
+    }
+  }
   const activeShift = activeId ? shifts.find((s) => s.id === activeId) ?? null : null
 
   const onDragStart = (e: DragStartEvent) => setActiveId(String(e.active.id))
@@ -102,13 +121,13 @@ export default function Schedule() {
         actions={
           <>
             <div className="flex items-center rounded-xl border border-border bg-card">
-              <button onClick={() => step(-1)} className="flex h-9 w-9 items-center justify-center rounded-l-xl text-muted-foreground hover:bg-secondary">
+              <button aria-label={`Previous ${view}`} onClick={() => step(-1)} className="flex h-9 w-9 items-center justify-center rounded-l-xl text-muted-foreground hover:bg-secondary">
                 <ChevronLeft className="h-4 w-4" />
               </button>
               <button onClick={() => setCursor(new Date())} className="h-9 border-x border-border px-3 text-[13px] font-medium hover:bg-secondary">
                 Today
               </button>
-              <button onClick={() => step(1)} className="flex h-9 w-9 items-center justify-center rounded-r-xl text-muted-foreground hover:bg-secondary">
+              <button aria-label={`Next ${view}`} onClick={() => step(1)} className="flex h-9 w-9 items-center justify-center rounded-r-xl text-muted-foreground hover:bg-secondary">
                 <ChevronRight className="h-4 w-4" />
               </button>
             </div>
@@ -122,22 +141,20 @@ export default function Schedule() {
               onChange={setView}
               layoutId="schedule-view"
             />
-            {isManager && (
+            {isManager && view === 'week' && (
               <>
-                {view === 'week' && (
-                  <Button
-                    variant={builder ? 'primary' : 'outline'}
-                    size="md"
-                    onClick={() => setBuilder((b) => !b)}
-                  >
-                    <Wand2 className="h-4 w-4" /> Builder
-                  </Button>
-                )}
-                <Button variant="outline" size="md" onClick={() => addToast({ title: 'Last week copied', description: 'Draft shifts created for this week.', kind: 'success' })}>
-                  <Copy className="h-4 w-4" /> Copy last week
+                <Button
+                  variant={builder ? 'primary' : 'outline'}
+                  size="md"
+                  onClick={() => setBuilder((b) => !b)}
+                >
+                  <Wand2 className="h-4 w-4" /> Builder
                 </Button>
-                <Button size="md" onClick={publishRoster}>
-                  <Send className="h-4 w-4" /> Publish
+                <Button variant="outline" size="md" disabled={Boolean(weekAction)} onClick={() => updateWeek('copy')}>
+                  <Copy className="h-4 w-4" /> {weekAction === 'copy' ? 'Copying…' : 'Copy last week'}
+                </Button>
+                <Button size="md" disabled={Boolean(weekAction)} onClick={() => updateWeek('publish')}>
+                  <Send className="h-4 w-4" /> {weekAction === 'publish' ? 'Publishing…' : 'Publish week'}
                 </Button>
               </>
             )}
@@ -205,19 +222,24 @@ export default function Schedule() {
       {view === 'day' && <DayView date={iso(cursor)} shifts={shifts} match={match} onSelect={setSelected} />}
       {view === 'month' && <MonthGrid cursor={cursor} now={now} shifts={shifts} match={match} onSelect={setSelected} />}
 
-      <ShiftModal
-        shift={selected}
-        onClose={() => setSelected(null)}
-        currentUserId={currentUserId}
-        onPickUp={(id) => {
-          pickUpShift(id)
-          setSelected(null)
-        }}
-        onSwap={() => {
-          setSelected(null)
-          navigate('/swaps')
-        }}
-      />
+      {selected && (selected.status === 'open' || selected.status === 'pending') ? (
+        <PickupDialog
+          key={selected.id}
+          shiftId={selected.id}
+          reviewerFor={isManager && selected.status === 'pending' ? selected.employeeId ?? undefined : undefined}
+          onClose={() => setSelected(null)}
+        />
+      ) : (
+        <ShiftModal
+          shift={selected}
+          onClose={() => setSelected(null)}
+          currentUserId={currentUserId}
+          onSwap={() => {
+            setSelected(null)
+            navigate('/swaps')
+          }}
+        />
+      )}
     </PageShell>
   )
 }
@@ -419,19 +441,16 @@ function ShiftModal({
   shift,
   onClose,
   currentUserId,
-  onPickUp,
   onSwap,
 }: {
   shift: Shift | null
   onClose: () => void
   currentUserId: string
-  onPickUp: (id: string) => void
   onSwap: () => void
 }) {
   if (!shift) return null
   const emp = getEmployee(shift.employeeId)
   const dept = departmentKey(shift.departmentId)
-  const open = shift.status === 'open'
   const mine = shift.employeeId === currentUserId
   return (
     <Modal open={!!shift} onClose={onClose} title={positionName(shift.positionId)} description={new Date(`${shift.date}T00:00`).toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' })}>
@@ -440,7 +459,7 @@ function ShiftModal({
           {emp ? <Avatar src={emp.avatar} name={emp.name} size="lg" /> : <div className="flex h-12 w-12 items-center justify-center rounded-full border border-dashed border-primary/40 text-primary"><Clock className="h-5 w-5" /></div>}
           <div>
             <p className="font-semibold">{emp?.name ?? 'Open shift — unassigned'}</p>
-            <p className="text-sm text-muted-foreground">{emp ? positionName(emp.positionId) : 'Available to pick up'}</p>
+            <p className="text-sm text-muted-foreground">{emp ? positionName(emp.positionId) : 'Unassigned'} · <span className="capitalize">{shift.status}</span></p>
           </div>
           <div className="ml-auto text-right">
             <p className="text-lg font-bold tabular">{currency(shiftPay(shift))}</p>
@@ -463,7 +482,6 @@ function ShiftModal({
         )}
         {shift.note && <p className="rounded-lg bg-warning/10 p-2.5 text-[13px] text-warning">📌 {shift.note}</p>}
         <div className="flex gap-2 pt-1">
-          {open && <Button className="flex-1" onClick={() => onPickUp(shift.id)}>Pick up shift</Button>}
           {mine && <Button variant="outline" className="flex-1" onClick={onSwap}>Offer / Swap</Button>}
           <Button variant="secondary" onClick={onClose}>Close</Button>
         </div>

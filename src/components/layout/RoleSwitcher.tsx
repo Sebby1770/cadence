@@ -1,12 +1,11 @@
-import { UserCog, Briefcase, Shield } from 'lucide-react'
 import { useStore } from '@/store/useStore'
 import type { Role } from '@/data/types'
 import { cn } from '@/lib/utils'
 
-const ROLES: { value: Role; label: string; icon: typeof UserCog }[] = [
-  { value: 'employee', label: 'Employee', icon: Briefcase },
-  { value: 'manager', label: 'Manager', icon: UserCog },
-  { value: 'admin', label: 'Admin', icon: Shield },
+const ROLES: { value: Role; label: string }[] = [
+  { value: 'employee', label: 'Employee' },
+  { value: 'manager', label: 'Manager' },
+  { value: 'admin', label: 'Admin' },
 ]
 
 export function RoleSwitcher() {
@@ -23,6 +22,7 @@ export function RoleSwitcher() {
           return (
             <button
               key={r.value}
+              aria-pressed={active}
               onClick={() => setRole(r.value)}
               className={cn(
                 'flex flex-1 items-center justify-center gap-1 rounded-lg py-1.5 text-[11.5px] font-medium transition-colors',
@@ -30,7 +30,6 @@ export function RoleSwitcher() {
               )}
               title={`View as ${r.label}`}
             >
-              <r.icon className="h-3.5 w-3.5" />
               {r.label}
             </button>
           )

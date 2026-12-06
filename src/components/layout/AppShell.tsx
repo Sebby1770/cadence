@@ -1,40 +1,35 @@
 import { Suspense, useEffect, useState } from 'react'
-import { Outlet, useLocation } from 'react-router-dom'
-import { motion } from 'framer-motion'
-import { Sidebar } from './Sidebar'
+import { Navigate, Outlet, useLocation } from 'react-router-dom'
+import { PageBoundary } from './PageBoundary'
+import { Sidebar, WorkspaceNavigation } from './Sidebar'
 import { Topbar } from './Topbar'
 import { BottomNav } from './BottomNav'
 import { CommandPalette } from './CommandPalette'
-import { CompanyOnboarding } from './CompanySwitcher'
-import { Toaster, Skeleton } from '@/components/ui'
-import { Aurora, Grain } from '@/components/fx'
+import { Button, Modal, Toaster, Skeleton } from '@/components/ui'
 import { useStore } from '@/store/useStore'
+import { ALL_ITEMS, visibleFor } from './nav'
 
 function PageFallback() {
-  return (
-    <div className="mx-auto w-full max-w-[1400px] space-y-6">
-      <Skeleton className="h-10 w-64" />
-      <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
-        {Array.from({ length: 4 }).map((_, i) => (
-          <Skeleton key={i} className="h-28" />
-        ))}
-      </div>
-      <Skeleton className="h-72" />
-    </div>
-  )
+  return <div aria-label="Loading workspace" aria-busy="true" className="mx-auto w-full max-w-[1400px] space-y-6">
+    <Skeleton className="h-10 w-64" /><Skeleton className="h-72" />
+  </div>
 }
 
 export function AppShell() {
   const [cmdOpen, setCmdOpen] = useState(false)
-  const location = useLocation()
+  const [menuOpen, setMenuOpen] = useState(false)
+  const { pathname } = useLocation()
   const hydrate = useStore((s) => s.hydrate)
-  const startRealtime = useStore((s) => s.startRealtime)
   const stopRealtime = useStore((s) => s.stopRealtime)
   const activeCompanyId = useStore((s) => s.activeCompanyId)
+  const hydrated = useStore((s) => s.hydrated)
+  const loadError = useStore((s) => s.loadError)
+  const role = useStore((s) => s.role)
+  const page = ALL_ITEMS.find((item) => item.to === pathname)
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k' && !document.querySelector('dialog[open]')) {
         e.preventDefault()
         setCmdOpen((o) => !o)
       }
@@ -44,40 +39,43 @@ export function AppShell() {
   }, [])
 
   useEffect(() => {
-    hydrate()
-    startRealtime()
-    return () => stopRealtime()
-  }, [hydrate, startRealtime, stopRealtime])
+    void hydrate()
+    return stopRealtime
+  }, [hydrate, stopRealtime])
+
+  useEffect(() => {
+    document.title = (ALL_ITEMS.find((item) => item.to === pathname)?.label ?? 'Page') + ' · Cadence'
+    window.scrollTo({ top: 0, behavior: 'instant' })
+    setMenuOpen(false)
+  }, [pathname])
+
+  if (!hydrated) return <main className="mx-auto max-w-3xl px-5 py-20">
+    {loadError ? <section role="alert" className="card-base space-y-3 p-6">
+      <h1 className="font-display text-3xl">Workspace unavailable</h1>
+      <p className="text-muted-foreground">{loadError}</p>
+      <Button onClick={() => void hydrate()}>Try again</Button>
+    </section> : <PageFallback />}
+  </main>
 
   return (
     <div className="min-h-screen bg-background">
-      {/* Ambient animated backdrop — kept deliberately subtle */}
-      <div className="pointer-events-none fixed inset-0 -z-10">
-        <Aurora intensity={0.5} />
-        <Grain opacity={0.015} />
-      </div>
+      <a href="#main-content" className="sr-only z-50 rounded-lg bg-card p-3 focus:not-sr-only focus:fixed focus:left-3 focus:top-3">Skip to content</a>
       <Sidebar />
-      <div className="lg:pl-[260px]">
-        <Topbar onOpenCommand={() => setCmdOpen(true)} />
-        <main className="px-4 pb-28 pt-6 lg:px-8 lg:pb-12">
-          {/* Keyed enter-only transition. No AnimatePresence exit: a `mode="wait"`
-              exit can wedge at opacity 0 when navigations fire faster than the
-              exit animation, leaving the page invisible. Enter-only can't wedge. */}
-          <motion.div
-            key={activeCompanyId + ':' + location.pathname}
-            initial={{ opacity: 0, y: 6 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
-          >
+      <div className="min-w-0 lg:pl-[236px]">
+        <Topbar onOpenCommand={() => setCmdOpen(true)} onOpenMenu={() => setMenuOpen(true)} />
+        <main id="main-content" tabIndex={-1} className="min-w-0 px-4 pb-28 pt-6 outline-none sm:px-6 lg:px-8 lg:pb-12 lg:pt-8 xl:px-10">
+          <PageBoundary key={activeCompanyId + pathname}>
             <Suspense fallback={<PageFallback />}>
-              <Outlet />
+              {page && !visibleFor(role, page) ? <Navigate to="/" replace /> : <Outlet />}
             </Suspense>
-          </motion.div>
+          </PageBoundary>
         </main>
       </div>
       <BottomNav />
+      <Modal open={menuOpen} onClose={() => setMenuOpen(false)} title="Workspace menu">
+        <div className="flex max-h-[68dvh] flex-col pt-3"><WorkspaceNavigation onNavigate={() => setMenuOpen(false)} /></div>
+      </Modal>
       <CommandPalette open={cmdOpen} onClose={() => setCmdOpen(false)} />
-      <CompanyOnboarding />
       <Toaster />
     </div>
   )

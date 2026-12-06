@@ -1,0 +1,171 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { buildStarter } from '@/data/starter'
+import type { OperationalData } from '@/data/remote'
+
+function memoryStorage(): Storage {
+  const values = new Map<string, string>()
+  return {
+    get length() { return values.size },
+    key: (index) => [...values.keys()][index] ?? null,
+    getItem: (key) => values.get(key) ?? null,
+    setItem: (key, value) => { values.set(key, value) },
+    removeItem: (key) => { values.delete(key) },
+    clear: () => values.clear(),
+  }
+}
+
+function deferred<T>() {
+  let resolve!: (value: T) => void
+  const promise = new Promise<T>((done) => { resolve = done })
+  return { promise, resolve }
+}
+
+beforeEach(() => {
+  vi.resetModules()
+  vi.useFakeTimers()
+  vi.setSystemTime(new Date(2030, 3, 2, 9, 30))
+  vi.stubGlobal('localStorage', memoryStorage())
+  vi.stubGlobal('sessionStorage', memoryStorage())
+  vi.doMock('@/lib/supabase', () => ({ getSupabase: () => null, isSupabaseEnabled: false }))
+})
+
+afterEach(() => {
+  vi.clearAllTimers()
+  vi.useRealTimers()
+  vi.restoreAllMocks()
+  vi.unstubAllGlobals()
+  vi.doUnmock('@/lib/supabase')
+})
+
+describe('demo workspace lifecycle', () => {
+  it('restores the selected workspace, roster, edits and clock after switching and reloading', async () => {
+    const { useStore } = await import('./useStore')
+    const state = useStore.getState
+    await state().hydrate()
+    const originalId = state().activeCompanyId
+    const originalRoster = state().shifts.map((s) => s.id)
+    const originalUser = state().currentUserId
+    const created = await state().createCompany('Elm Studio')
+    expect(created).toBeTruthy()
+    if (!created) throw new Error('Expected starter workspace')
+    const locationId = state().shifts[0].locationId
+    const starterUser = state().currentUserId
+    state().clockIn(locationId)
+    state().requestLeave({ type: 'annual', days: 1, start: '2030-04-12', end: '2030-04-12', reason: 'Elm leave' })
+    const leave = state().leaves[0]
+    expect(leave.employeeId).toBe(starterUser)
+
+    await state().switchCompany(originalId)
+    expect(state().currentUserId).toBe(originalUser)
+    expect(state().shifts.map((s) => s.id)).toEqual(originalRoster)
+    expect(state().leaves).not.toContainEqual(leave)
+    expect(state().clock.clockedIn).toBe(false)
+
+    await state().switchCompany(created.id)
+    expect(state().leaves).toEqual([leave])
+    expect(state().clock).toMatchObject({ clockedIn: true, locationId })
+
+    // Reload the module tree with the same browser storage, just like a tab reload.
+    vi.resetModules()
+    const reloaded = (await import('./useStore')).useStore.getState
+    await reloaded().hydrate()
+    expect(reloaded().companies.map((c) => c.id)).toEqual([originalId, created.id])
+    expect(reloaded().activeCompanyId).toBe(created.id)
+    expect(reloaded().currentUserId).toBe(starterUser)
+    expect(reloaded().clock).toMatchObject({ clockedIn: true, locationId })
+    expect(reloaded().leaves).toEqual([leave])
+    expect(reloaded().shifts.every((s) => s.locationId === locationId)).toBe(true)
+    const { getEmployee } = await import('@/data/selectors')
+    expect(getEmployee(starterUser)?.id).toBe(starterUser)
+    expect(getEmployee(originalUser)).toBeUndefined()
+  })
+
+  it('keeps an ongoing demo clock when upgrading from the previous local settings', async () => {
+    const clock = { clockedIn: true, onBreak: true, since: 100, breakSince: 200, breakTotal: 0, locationId: 'l-flagship' }
+    localStorage.setItem('cadence-store', JSON.stringify({
+      version: 5, state: { activeCompanyId: 'c-demo', role: 'manager', clock },
+    }))
+    const { useStore } = await import('./useStore')
+    await useStore.getState().hydrate()
+    expect(useStore.getState().clock).toEqual(clock)
+  })
+})
+
+async function setupLiveWorkspaces() {
+  vi.doMock('@/lib/supabase', () => ({ getSupabase: () => null, isSupabaseEnabled: true }))
+  const remote = await import('@/data/remote')
+  const workspaces = ['North', 'East', 'South'].map((name) =>
+    buildStarter(name, name, name.toLowerCase(), name, '150 50% 28%', name + ' Owner', new Date()),
+  )
+  const companyData = (id: string) => {
+    const workspace = workspaces.find((w) => w.company.id === id)
+    if (!workspace) throw new Error('Unknown test workspace')
+    return workspace
+  }
+  const operations = (id: string): OperationalData => ({
+    shifts: companyData(id).shifts, notifications: [], swaps: [], leaves: [], threads: [], recognition: [], announcements: [],
+  })
+  vi.spyOn(remote, 'fetchCompanies').mockResolvedValue(workspaces.map((w) => w.company))
+  vi.spyOn(remote, 'fetchReference').mockImplementation(async (id) => companyData(id).reference)
+  const fetchOps = vi.spyOn(remote, 'fetchOperational').mockImplementation(async (id) => operations(id))
+  vi.spyOn(remote, 'fetchAudit').mockResolvedValue([])
+  const subscribe = vi.spyOn(remote, 'subscribeOperational').mockImplementation(() => vi.fn())
+  const { useStore } = await import('./useStore')
+  return { state: useStore.getState, companyData, operations, fetchOps, subscribe }
+}
+
+describe('connected workspace lifecycle', () => {
+  it('keeps incomplete hydration out of the app and retries the same backend', async () => {
+    const { state, companyData, operations, fetchOps, subscribe } = await setupLiveWorkspaces()
+    fetchOps.mockRejectedValueOnce(new Error('Roster unavailable'))
+    await state().hydrate()
+    expect(state()).toMatchObject({ backend: 'supabase', hydrated: false, loadError: 'Roster unavailable' })
+    expect(subscribe).not.toHaveBeenCalled()
+
+    await state().hydrate()
+    expect(state()).toMatchObject({
+      backend: 'supabase', hydrated: true, loadError: null, activeCompanyId: 'North',
+      currentUserId: companyData('North').company.ownerEmployeeId,
+    })
+    expect(state().shifts).toEqual(operations('North').shifts)
+    expect(subscribe).toHaveBeenCalledTimes(1)
+    expect(sessionStorage.length).toBe(0)
+    expect(localStorage.getItem('cadence-store')).not.toContain('employees')
+    expect(localStorage.getItem('cadence-store')).not.toContain('shifts')
+  })
+
+  it('discards a slower switch once a newer workspace has loaded', async () => {
+    const { state, companyData, fetchOps, operations, subscribe } = await setupLiveWorkspaces()
+    await state().hydrate()
+    const late = deferred<OperationalData>()
+    fetchOps.mockReturnValueOnce(late.promise)
+    const switchingEast = state().switchCompany('East')
+    await state().switchCompany('South')
+    late.resolve(operations('East'))
+    await switchingEast
+
+    expect(state().activeCompanyId).toBe('South')
+    expect(state().currentUserId).toBe(companyData('South').company.ownerEmployeeId)
+    expect(state().shifts).toEqual(operations('South').shifts)
+    expect(subscribe.mock.calls.map(([companyId]) => companyId)).toEqual(['North', 'South'])
+    const { getEmployee } = await import('@/data/selectors')
+    expect(getEmployee(companyData('East').company.ownerEmployeeId)).toBeUndefined()
+  })
+
+  it('ignores an old workspace’s realtime refresh that finishes after switching', async () => {
+    const { state, fetchOps, operations, subscribe } = await setupLiveWorkspaces()
+    await state().hydrate()
+    const refreshNorth = subscribe.mock.calls[0][1]
+    const stopNorth = subscribe.mock.results[0].value
+    const late = deferred<OperationalData>()
+    fetchOps.mockReturnValueOnce(late.promise)
+    const refreshingNorth = refreshNorth()
+    await state().switchCompany('East')
+    expect(stopNorth).toHaveBeenCalledOnce()
+    late.resolve(operations('North'))
+    await refreshingNorth
+
+    expect(state().activeCompanyId).toBe('East')
+    expect(state().shifts).toEqual(operations('East').shifts)
+  })
+})
