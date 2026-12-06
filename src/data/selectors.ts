@@ -24,6 +24,11 @@ export function shiftHours(shift: Shift) {
   return shiftDuration(shift) / 60
 }
 
+/** Drafts and pickup requests do not count towards assigned hours or pay. */
+export function isScheduled(shift: Shift) {
+  return !!shift.employeeId && (shift.status === 'published' || shift.status === 'confirmed' || shift.status === 'swap')
+}
+
 /** Estimated gross pay for a shift, at the position rate. */
 export function shiftPay(shift: Shift) {
   const rate = refPosition(shift.positionId)?.rate ?? 18
@@ -78,34 +83,29 @@ export function weeklyHours(shifts: Shift[], employeeId: string, weekDates: stri
     .reduce((acc, s) => acc + shiftHours(s), 0)
 }
 
-/** Live status derived from today's shifts and the current clock. */
+/** An overnight shift belongs to both days, except when it ends exactly at midnight. */
+export function scheduledOn(shifts: Shift[], date: string) {
+  const midnight = shiftTime({ date }, 0)
+  const tomorrow = shiftTime({ date }, 1440)
+  return shifts.filter((s) => isScheduled(s) && shiftTime(s, s.start) < tomorrow && shiftTime(s, s.end) > midnight)
+}
+
 export function liveStatus(shifts: Shift[], employee: Employee, now = new Date()): WorkStatus {
-  const todayIso = isoOf(now)
-  const nowMin = now.getHours() * 60 + now.getMinutes()
-  const todays = shifts.filter((s) => s.employeeId === employee.id && s.date === todayIso)
-  const active = todays.find((s) => nowMin >= s.start && nowMin < s.end)
-  if (active) {
-    // A short deterministic "break" window mid-shift for some folks.
-    const mid = (active.start + active.end) / 2
-    if (Math.abs(nowMin - mid) < 20 && employee.imgIndex % 4 === 0) return 'break'
-    return 'working'
-  }
-  if (todays.some((s) => s.end <= nowMin)) return 'finished'
-  if (todays.length) return 'scheduled'
-  return 'off'
+  const today = scheduledOn(shifts.filter((s) => s.employeeId === employee.id), isoOf(now))
+  const time = now.getTime()
+  if (today.some((s) => shiftTime(s, s.start) <= time && time < shiftTime(s, s.end))) return 'working'
+  if (today.some((s) => shiftTime(s, s.start) > time)) return 'scheduled'
+  return today.length ? 'finished' : 'off'
 }
 
 export function employeesWorkingOn(shifts: Shift[], dateStr: string) {
-  const ids = new Set(shiftsOn(shifts, dateStr).map((s) => s.employeeId).filter(Boolean) as string[])
+  const ids = new Set(scheduledOn(shifts, dateStr).map((s) => s.employeeId))
   return EMPLOYEES.filter((e) => ids.has(e.id))
 }
 
 export function workingNow(shifts: Shift[], now = new Date()) {
-  const todayIso = isoOf(now)
-  const nowMin = now.getHours() * 60 + now.getMinutes()
-  const active = shifts.filter(
-    (s) => s.date === todayIso && s.employeeId && nowMin >= s.start && nowMin < s.end,
-  )
+  const time = now.getTime()
+  const active = shifts.filter((s) => isScheduled(s) && shiftTime(s, s.start) <= time && time < shiftTime(s, s.end))
   return active
     .map((s) => ({ shift: s, employee: refEmployee(s.employeeId!) }))
     .filter((x): x is { shift: Shift; employee: Employee } => Boolean(x.employee))

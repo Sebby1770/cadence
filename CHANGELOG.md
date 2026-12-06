@@ -9,6 +9,10 @@ that records every schedule change, swap, leave decision, and workspace event.
 
 ## Unreleased
 
+- Introduced a higher-contrast workspace, a collapsible sidebar, and a persistent text-size control. The dashboard now shows shift times over a custom illustration and compares scheduled hours with the weekly goal.
+- Added roster search, mobile day agendas, and a day picker for moving shifts without dragging. Overnight staffing now carries through midnight and excludes unapproved requests.
+- Added an unread conversation filter and separate drafts for each conversation. Improved the marketplace filters and request review layout on phones.
+- Connected the availability editor to demo storage and Supabase. Added PostgreSQL checks for weekly limits, time windows, exceptions, and preferred locations.
 - Connected weekly roster copying and publishing to real schedule changes in both demo and database-backed workspaces.
 - Rebuilt the dashboard and marketplace around upcoming shifts, weekly pay estimates, schedule fit, and manager review.
 - Made pickup requests, decisions, and workspace creation transactional in PostgreSQL. Added CI checks for database behavior alongside the frontend build.

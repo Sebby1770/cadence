@@ -6,6 +6,7 @@ import { useNow } from '@/hooks/useNow'
 import { BADGES, EMPLOYEES } from '@/data/mock'
 import {
   getEmployee,
+  isScheduled,
   locationName,
   pastShifts,
   positionName,
@@ -25,9 +26,10 @@ export default function Profile() {
   const addToast = useStore((s) => s.addToast)
   const me = getEmployee(useStore((s) => s.currentUserId))!
 
-  const wk = weeklyHours(shifts, me.id, weekDates(now))
-  const upcoming = upcomingShifts(shifts, me.id, now, 20)
-  const past = pastShifts(shifts, me.id, now)
+  const scheduled = shifts.filter(isScheduled)
+  const wk = weeklyHours(scheduled, me.id, weekDates(now))
+  const upcoming = upcomingShifts(scheduled, me.id, now, Infinity)
+  const past = pastShifts(scheduled, me.id, now)
   const received = recognition.filter((r) => r.toId === me.id)
 
   const leaderboard = [...EMPLOYEES].sort((a, b) => b.streak - a.streak).slice(0, 5)
@@ -72,8 +74,8 @@ export default function Profile() {
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <StatCard icon={Clock} label="Hours this week" value={formatHours(wk, true)} />
         <StatCard icon={CalendarDays} label="Upcoming shifts" value={String(upcoming.length)} />
-        <StatCard icon={History} label="Shifts worked" value={String(past.length + 84)} />
-        <Card className="flex items-center gap-3 p-4">
+        <StatCard icon={History} label="Past shifts" value={String(past.length)} />
+        <Card className="flex flex-wrap items-center gap-3 p-4">
           <Ring value={me.punctuality} size={52} stroke={6} label={`${me.punctuality}%`} tone="hsl(var(--success))" />
           <div><p className="text-sm font-semibold">Punctuality</p><p className="text-xs text-muted-foreground">on-time rate</p></div>
         </Card>
@@ -164,13 +166,9 @@ export default function Profile() {
 
       {/* Calendar integrations */}
       <Card className="p-5">
-        <h3 className="mb-3 inline-flex items-center gap-2 text-[15px] font-semibold"><CalendarCheck2 className="h-4 w-4" /> Calendar sync</h3>
-        <div className="flex flex-wrap gap-2">
-          {['Google Calendar', 'Apple Calendar', 'Outlook'].map((c) => (
-            <Button key={c} variant="outline" onClick={() => addToast({ title: `Connected to ${c}`, kind: 'success' })}>{c}</Button>
-          ))}
-          <Button variant="secondary" onClick={exportIcs}><Download className="h-4 w-4" /> Export .ics</Button>
-        </div>
+        <h3 className="mb-3 inline-flex items-center gap-2 text-[15px] font-semibold"><CalendarCheck2 className="h-4 w-4" /> Export schedule</h3>
+        <p className="mb-3 text-sm text-muted-foreground">Import your upcoming shifts into Google Calendar, Apple Calendar or Outlook. Export again after schedule changes.</p>
+        <Button variant="secondary" onClick={exportIcs}><Download className="h-4 w-4" /> Export .ics</Button>
       </Card>
     </PageShell>
   )

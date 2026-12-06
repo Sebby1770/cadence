@@ -21,7 +21,7 @@ export function Segmented<T extends string>({
   return (
     <div
       className={cn(
-        'inline-flex items-center gap-1 rounded-xl border border-border bg-secondary/60 p-1',
+        'inline-flex max-w-full flex-wrap items-center gap-1 rounded-xl border border-border bg-secondary/60 p-1',
         className,
       )}
     >
@@ -30,10 +30,12 @@ export function Segmented<T extends string>({
         return (
           <button
             key={opt.value}
+            type="button"
+            aria-pressed={active}
             onClick={() => onChange(opt.value)}
             className={cn(
               'relative inline-flex items-center gap-1.5 rounded-lg font-medium transition-colors focus-ring',
-              size === 'sm' ? 'h-7 px-2.5 text-[13px]' : 'h-8 px-3.5 text-sm',
+              size === 'sm' ? 'h-8 px-2.5 text-xs' : 'h-8 px-3.5 text-sm',
               active ? 'text-foreground' : 'text-muted-foreground hover:text-foreground',
             )}
           >

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { AnimatePresence, motion } from 'framer-motion'
-import { ChevronsUpDown, Plus, LogIn, Check, ArrowRight, Copy } from 'lucide-react'
+import { ChevronsUpDown, Coffee, Plus, LogIn, Check, ArrowRight, Copy } from 'lucide-react'
 import { useStore } from '@/store/useStore'
 import { isSupabaseEnabled } from '@/lib/supabase'
 import { Button, Modal } from '@/components/ui'
@@ -49,12 +49,14 @@ export function CompanySwitcher() {
         aria-expanded={open}
         title={active?.name}
         onClick={() => setOpen((o) => !o)}
-        className="flex w-full items-center gap-2.5 rounded-xl border border-border bg-card/60 p-2 text-left transition-colors hover:bg-secondary/70"
+        className="flex w-full items-center gap-2.5 rounded-xl border border-border bg-secondary/60 px-2.5 py-2.5 text-left transition-colors hover:bg-secondary focus-ring"
       >
-        {active && <CompanyGlyph name={active.name} accent={active.accent} />}
+        {active?.id === 'c-demo' ? (
+          <span className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-[#ffdbb1] text-[#774121]"><Coffee size={19} /></span>
+        ) : active && <CompanyGlyph name={active.name} accent={active.accent} />}
         <div className="min-w-0 flex-1">
-          <p className="line-clamp-2 text-xs font-semibold leading-tight">{active?.name ?? 'Select workspace'}</p>
-          <p className="truncate text-[11px] text-muted-foreground">{companies.length} workspace{companies.length === 1 ? '' : 's'}</p>
+          <p className="line-clamp-2 text-[0.875rem] font-semibold leading-tight">{active?.name ?? 'Select workspace'}</p>
+          <p className="mt-0.5 text-xs text-muted-foreground">{isSupabaseEnabled ? 'Connected workspace' : 'Demo workspace'}</p>
         </div>
         <ChevronsUpDown className="h-4 w-4 shrink-0 text-muted-foreground" />
       </button>

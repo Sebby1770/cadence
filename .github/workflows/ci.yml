@@ -58,3 +58,5 @@ jobs:
         run: psql -v ON_ERROR_STOP=1 -f scripts/tests/workspace-and-pickup.sql
       - name: Verify roster copy and publish
         run: psql -v ON_ERROR_STOP=1 -f scripts/tests/roster-week.sql
+      - name: Verify employee availability
+        run: psql -v ON_ERROR_STOP=1 -f scripts/tests/availability.sql

@@ -18,6 +18,7 @@ function PageFallback() {
 export function AppShell() {
   const [cmdOpen, setCmdOpen] = useState(false)
   const [menuOpen, setMenuOpen] = useState(false)
+  const [sidebarOpen, setSidebarOpen] = useState(true)
   const { pathname } = useLocation()
   const hydrate = useStore((s) => s.hydrate)
   const stopRealtime = useStore((s) => s.stopRealtime)
@@ -60,9 +61,12 @@ export function AppShell() {
   return (
     <div className="min-h-screen bg-background">
       <a href="#main-content" className="sr-only z-50 rounded-lg bg-card p-3 focus:not-sr-only focus:fixed focus:left-3 focus:top-3">Skip to content</a>
-      <Sidebar />
-      <div className="min-w-0 lg:pl-[236px]">
-        <Topbar onOpenCommand={() => setCmdOpen(true)} onOpenMenu={() => setMenuOpen(true)} />
+      {sidebarOpen && <Sidebar />}
+      <div className={sidebarOpen ? 'min-w-0 lg:pl-[var(--rail-width)]' : 'min-w-0'}>
+        <Topbar
+          onOpenCommand={() => setCmdOpen(true)} onOpenMenu={() => setMenuOpen(true)}
+          sidebarOpen={sidebarOpen} onToggleSidebar={() => setSidebarOpen((open) => !open)}
+        />
         <main id="main-content" tabIndex={-1} className="min-w-0 px-4 pb-28 pt-6 outline-none sm:px-6 lg:px-8 lg:pb-12 lg:pt-8 xl:px-10">
           <PageBoundary key={activeCompanyId + pathname}>
             <Suspense fallback={<PageFallback />}>

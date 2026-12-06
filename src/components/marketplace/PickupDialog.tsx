@@ -81,37 +81,37 @@ export function PickupDialog({ shiftId, reviewerFor, onClose }: PickupDialogProp
 
   return (
     <Modal open onClose={onClose} title={positionName(shift.positionId)} description={fullDate(shift.date)}>
-      <div className="space-y-5 p-5">
-        <dl className="grid grid-cols-2 gap-4 rounded-xl border border-border bg-secondary/40 p-4">
+      <div className="space-y-5 p-4 sm:p-6">
+        <dl className="grid grid-cols-2 gap-3 rounded-xl border border-primary/15 bg-primary/[0.055] p-3 sm:gap-4 sm:p-4">
           <div>
-            <dt className="text-xs font-medium text-muted-foreground">Estimated pay</dt>
-            <dd className="mt-1 font-display text-3xl tracking-tight tabular">
+            <dt className="text-sm font-semibold text-muted-foreground">Estimated pay</dt>
+            <dd className="mt-1 text-[23px] font-bold leading-tight tracking-tight tabular sm:text-3xl">
               {currency(shiftPay(shift), { cents: true })}
             </dd>
           </div>
-          <div className="border-l border-border pl-4">
-            <dt className="text-xs font-medium text-muted-foreground">Paid hours</dt>
-            <dd className="mt-1 font-display text-3xl tracking-tight tabular">
+          <div className="border-l border-primary/20 pl-3 sm:pl-4">
+            <dt className="text-sm font-semibold text-muted-foreground">Paid hours</dt>
+            <dd className="mt-1 text-[23px] font-bold leading-tight tracking-tight tabular sm:text-3xl">
               {formatHours(shiftHours(shift))}
             </dd>
           </div>
         </dl>
-        <div className="space-y-3 text-sm">
+        <div className="space-y-4 text-base">
           <div className="flex gap-3">
-            <Clock3 className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" />
+            <Clock3 className="mt-0.5 h-5 w-5 shrink-0 text-primary" />
             <div>
-              <p className="font-medium">{shiftTime(shift)}</p>
-              <p className="text-xs text-muted-foreground">
+              <p className="font-bold tabular">{shiftTime(shift)}</p>
+              <p className="text-sm text-muted-foreground">
                 {rate != null && `${currency(rate, { cents: true })}/hr · `}
                 {shift.breakMin ? `${shift.breakMin} min unpaid break` : 'No unpaid break'}
               </p>
             </div>
           </div>
           <div className="flex gap-3">
-            <MapPin className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" />
+            <MapPin className="mt-0.5 h-5 w-5 shrink-0 text-primary" />
             <div>
-              <p className="font-medium">{location?.name ?? 'Location unavailable'}</p>
-              {location?.address && <p className="text-xs text-muted-foreground">{location.address}</p>}
+              <p className="font-semibold">{location?.name ?? 'Location unavailable'}</p>
+              {location?.address && <p className="text-sm text-muted-foreground">{location.address}</p>}
             </div>
           </div>
           {reviewing && (
@@ -125,8 +125,8 @@ export function PickupDialog({ shiftId, reviewerFor, onClose }: PickupDialogProp
         </div>
         {shift.requiredSkills.length > 0 && (
           <section>
-            <h3 className="mb-2 text-sm font-semibold">Required skills</h3>
-            <ul className="space-y-1.5 text-sm">
+            <h3 className="mb-2 text-base font-bold">Required skills</h3>
+            <ul className="space-y-3 text-sm">
               {shift.requiredSkills.map((skill) => {
                 const matched = skills.has(skill.trim().toLowerCase())
                 const Icon = matched ? CheckCircle2 : Circle
@@ -137,7 +137,7 @@ export function PickupDialog({ shiftId, reviewerFor, onClose }: PickupDialogProp
                       aria-hidden
                     />
                     <span>{skill}</span>
-                    <span className="ml-auto text-xs text-muted-foreground">
+                    <span className="ml-auto text-sm text-muted-foreground">
                       {matched ? 'On profile' : 'Unlisted'}
                     </span>
                   </li>
@@ -149,7 +149,10 @@ export function PickupDialog({ shiftId, reviewerFor, onClose }: PickupDialogProp
         {shift.note && <p className="rounded-lg bg-secondary p-3 text-sm">{shift.note}</p>}
         <div className="space-y-3 border-t border-border pt-4">
           {problem && (
-            <p role="status" className="text-sm font-medium text-muted-foreground">
+            <p
+              role="status"
+              className="rounded-lg bg-amber-100 p-3 text-sm font-semibold text-amber-950 dark:bg-amber-950 dark:text-amber-200"
+            >
               {problem}
             </p>
           )}
@@ -159,18 +162,27 @@ export function PickupDialog({ shiftId, reviewerFor, onClose }: PickupDialogProp
             </p>
           )}
           {reviewing ? (
-            <div className="flex flex-wrap justify-end gap-2">
-              <Button variant="outline" disabled={busy || !validRequest} onClick={() => submit(false)}>
+            <div className="grid gap-2 sm:grid-cols-2">
+              <Button
+                className="h-11 text-sm font-semibold"
+                variant="outline"
+                disabled={busy || !validRequest}
+                onClick={() => submit(false)}
+              >
                 Decline request
               </Button>
-              <Button disabled={busy || !validRequest || Boolean(approvalIssue)} onClick={() => submit(true)}>
+              <Button
+                className="h-11 text-sm font-semibold"
+                disabled={busy || !validRequest || Boolean(approvalIssue)}
+                onClick={() => submit(true)}
+              >
                 <Check className="h-4 w-4" />
                 {busy ? 'Saving…' : 'Approve request'}
               </Button>
             </div>
           ) : requestedByMe ? (
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <p role="status" className="inline-flex items-center gap-2 text-sm font-semibold text-primary">
+              <p role="status" className="inline-flex items-center gap-2 text-sm font-bold text-primary">
                 <CalendarDays className="h-4 w-4" />
                 Awaiting manager approval
               </p>
@@ -181,10 +193,10 @@ export function PickupDialog({ shiftId, reviewerFor, onClose }: PickupDialogProp
           ) : (
             <div className="flex flex-wrap items-center justify-between gap-3">
               {!problem && (
-                <p className="text-xs text-muted-foreground">A manager will review your request.</p>
+                <p className="text-sm text-muted-foreground">A manager will review your request.</p>
               )}
               <Button
-                className="ml-auto"
+                className="ml-auto h-11 w-full text-sm font-semibold sm:w-auto"
                 disabled={busy || Boolean(assignmentIssue)}
                 onClick={() => submit()}
               >

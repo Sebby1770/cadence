@@ -6,6 +6,7 @@ import type {
   Announcement,
   AppNotification,
   AuditEntry,
+  Availability,
   BadgeDef,
   ChatThread,
   Company,
@@ -120,8 +121,9 @@ const toEmployee = (r: any): Employee => ({
   startedAt: r.started_at ?? '2024-01-01',
   birthday: r.birthday ?? '1996-01-01',
   bio: r.bio ?? '',
-  availability: r.availability ?? {
+  availability: {
     preferred: 30, min: 12, max: 40, windows: {}, unavailableDates: [], vacationMode: false, preferredLocationIds: [],
+    ...r.availability,
   },
 })
 
@@ -355,6 +357,21 @@ export async function manageRosterWeek(companyId: string, actorId: string, monda
     audit: data.audit ? toAudit(data.audit) : undefined,
     notification: data.notification ? toNotification(data.notification) : undefined,
   }
+}
+
+/** A single scoped update returns the saved record or fails if no employee matched. */
+export async function updateAvailability(companyId: string, employeeId: string, value: Availability): Promise<Availability> {
+  const supabase = getSupabase()
+  if (!supabase) throw new Error('Supabase is not configured')
+  const { data, error } = await supabase.from('employees')
+    .update({ availability: value })
+    .eq('company_id', companyId)
+    .eq('id', employeeId)
+    .select('availability')
+    .single()
+  if (error) throw error
+  if (!data?.availability) throw new Error('Missing employee availability')
+  return data.availability
 }
 
 /* ---- Write-through operations (fire-and-forget from the store) ---- */

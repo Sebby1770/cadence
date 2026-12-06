@@ -2,9 +2,9 @@ import { Link } from 'react-router-dom'
 
 export function Brand() {
   return (
-    <Link to="/" aria-label="Cadence dashboard" className="inline-flex items-center gap-1.5 min-[380px]:gap-2.5 rounded-md focus-ring">
-      <img src="/favicon.svg" alt="" className="max-[379px]:h-7 max-[379px]:w-7" width="35" height="35" />
-      <span className="font-display text-[23px] min-[380px]:text-[29px] font-medium leading-none tracking-[-0.055em]">Cadence</span>
+    <Link to="/" aria-label="Cadence dashboard" className="inline-flex items-center gap-2.5 rounded-lg focus-ring">
+      <img src="/favicon.svg" alt="" className="h-8 w-8 lg:h-9 lg:w-9" />
+      <span className="hidden min-[380px]:inline max-[424px]:[[data-large-text]_&]:hidden text-[1.35rem] font-bold leading-none tracking-[-0.045em] lg:text-[1.65rem]">Cadence</span>
     </Link>
   )
 }

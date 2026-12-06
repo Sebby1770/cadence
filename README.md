@@ -15,6 +15,12 @@ npm run dev
 
 Open the address Vite prints, usually http://localhost:5173. Without Supabase credentials, Cadence opens the fictional Cadence Coffee Co. roster. The workspace picker lets you create another sample company. Each company's roster, requests, and running clock are kept separately. Demo edits survive a reload in the same browser tab.
 
+## Find your next shift
+
+Select **View schedule** on the dashboard to jump to your next shift. On a phone, pick a day from the week strip to see the shifts in time order. On a larger screen, use the sidebar button to give the calendar more space. The **Aa** button enlarges text and remembers your choice on this device. Press **⌘K** or **Ctrl+K** to search pages, teammates, and locations.
+
+Choose **Edit goal** in the weekly summary to change your preferred hours. In **Availability**, set working windows, days off, and preferred locations. Select **Save changes** to update the current workspace. In demo mode the changes last for the browser tab. Connected workspaces store them on the employee record. The weekly ring compares scheduled paid hours with your preferred hours.
+
 ## Try a shift pickup
 
 1. Open **Marketplace** and filter by location, team, or schedule fit. Select a shift to see its times, unpaid break, required skills, and estimated pay.
@@ -26,7 +32,7 @@ Cadence checks assignment conflicts across midnight. Shifts that touch at their 
 
 ## Build a weekly roster
 
-In the Manager or Admin view, open **Schedule** and select a week. Copying the previous week fills missing slots with drafts and preserves the shifts already on that week’s roster. Publishing confirms assigned drafts and makes unassigned drafts available in the marketplace. Each action reports how many shifts changed.
+In the Manager or Admin view, open **Schedule** and select a week. Copying the previous week fills missing slots with drafts and preserves the shifts already on that week’s roster. Publishing confirms assigned drafts and makes unassigned drafts available in the marketplace. Each action reports how many shifts changed. In **Builder**, drag a shift to another day or open it and choose a different day.
 
 ## Connected demo with Supabase
 
@@ -48,6 +54,8 @@ npm run seed:apply
 ```
 
 These commands assume the Data API exposes the public schema and the demo roles have table privileges. Projects configured with explicit API grants need those grants on the demo tables before seeding.
+
+For an existing connected demo, apply pending migrations with `supabase db push`. The availability trigger checks working hours, date and location lists, and workspace membership of locations on new writes. Existing rows are left in place. The editor uses your local date to reject new days off in the past. The database also rejects newly added dates that have already passed in every time zone.
 
 PostgreSQL commits each pickup decision with its notification and audit entry. It also creates a workspace and its starter roster in a single transaction. Workspace reads follow Data API pagination. The app waits for the requested roster to load and offers a retry if the connection fails. Realtime change events refresh operational data for the active company. If the channel disconnects, a visible tab checks for changes every 30 seconds. Returning to the tab also refreshes the roster.
 

@@ -14,6 +14,7 @@ import {
   SWAP_REQUESTS,
   setReferenceData,
 } from '@/data/mock'
+import { availabilityIssue } from '@/lib/availability'
 import { changeDemoWeek, isRosterMonday, type RosterAction, type RosterChanges } from '@/lib/rosterWeek'
 import { pickupIssue, pickupMessages, reviewIssue, type PickupAction, type PickupResult } from '@/lib/pickup'
 import { demoSession, saveDemoWorkspace, type DemoWorkspace } from './demoSession'
@@ -30,6 +31,7 @@ import {
   remote,
   setActiveCompany,
   subscribeOperational,
+  updateAvailability,
 } from '@/data/remote'
 import { getEmployee, positionName } from '@/data/selectors'
 import type {
@@ -37,6 +39,7 @@ import type {
   AppNotification,
   AuditAction,
   AuditEntry,
+  Availability,
   ChatThread,
   Company,
   LeaveRequest,
@@ -75,6 +78,8 @@ interface StoreState {
   currentUserId: string
   role: Role
   backend: 'mock' | 'supabase'
+  availabilitySaving: boolean
+  saveAvailability: (value: Availability) => Promise<string | null>
   loadError: string | null
   hydrated: boolean
   companies: Company[]
@@ -261,7 +266,7 @@ export const useStore = create<StoreState>()(
         setReferenceData(reference)
         setActiveCompany(company.id)
         set({
-          ...data, companies, currentUserId: user.id, activeCompanyId: company.id, hydrated: true, loadError: null,
+          ...data, companies, availabilitySaving: false, currentUserId: user.id, activeCompanyId: company.id, hydrated: true, loadError: null,
           clocksByCompany: { ...previous.clocksByCompany, [previous.activeCompanyId]: previous.clock },
         })
         restartRealtime()
@@ -288,6 +293,7 @@ export const useStore = create<StoreState>()(
 
       return {
         currentUserId: CURRENT_USER_ID,
+        availabilitySaving: false,
         role: 'manager',
         backend: isSupabaseEnabled ? 'supabase' : 'mock',
         loadError: null,
@@ -464,6 +470,40 @@ export const useStore = create<StoreState>()(
           get().addToast({ title: 'Swap declined', kind: 'info' })
           remote.updateSwap(swapId, 'declined')
           logAudit('swap.resolve', 'swap', swapId, 'Declined a swap request')
+        },
+
+        saveAvailability: async (value) => {
+          const { activeCompanyId, currentUserId, backend, hydrated, availabilitySaving } = get()
+          const employee = getEmployee(currentUserId)
+          if (!employee || !hydrated) return 'Wait for your workspace to finish loading.'
+          if (availabilitySaving) return 'Your availability is already being saved.'
+          const reference = getReferenceData()
+          const issue = availabilityIssue(value, reference.locations, employee.availability)
+          if (issue) return issue
+
+          const stillActive = () => get().activeCompanyId === activeCompanyId && getEmployee(get().currentUserId) === employee
+          set({ availabilitySaving: true })
+          try {
+            const availability = backend === 'supabase'
+              ? await updateAvailability(activeCompanyId, currentUserId, value)
+              : structuredClone(value)
+            if (!stillActive()) return 'Workspace changed.'
+            const employees = reference.employees.map((item) => item.id === currentUserId ? { ...item, availability } : item)
+            const updated = { ...reference, employees }
+            if (backend === 'mock') {
+              const workspace = demoSession.workspaces[activeCompanyId]
+              saveDemoWorkspace({ ...workspace, reference: updated }, true)
+            }
+            setReferenceData(updated)
+          } catch {
+            if (stillActive()) set({ availabilitySaving: false })
+            return backend === 'mock'
+              ? 'Couldn’t save in this tab. Check your browser storage and try again.'
+              : 'Couldn’t save availability. Check your connection and try again.'
+          }
+          set({ availabilitySaving: false })
+          get().addToast({ title: 'Availability saved', kind: 'success' })
+          return null
         },
 
         requestLeave: (input) => {

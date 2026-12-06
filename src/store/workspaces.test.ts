@@ -169,3 +169,89 @@ describe('connected workspace lifecycle', () => {
     expect(state().shifts).toEqual(operations('East').shifts)
   })
 })
+
+describe('employee availability', () => {
+  it('updates staff selectors and restores the same preferences after workspace switches and a tab reload', async () => {
+    const { useStore } = await import('./useStore')
+    const state = useStore.getState
+    const { getEmployee } = await import('@/data/selectors')
+    const staff = await import('@/data/mock')
+    await state().hydrate()
+    const employeeId = state().currentUserId
+    const originalCompany = state().activeCompanyId
+    const previous = getEmployee(employeeId)!.availability
+    const edited = {
+      ...previous, vacationMode: true, preferred: 27, unavailableDates: ['2030-04-03'],
+      windows: { ...previous.windows, 1: null }, preferredLocationIds: [staff.LOCATIONS[0].id],
+    }
+    expect(await state().saveAvailability(edited)).toBeNull()
+    expect(staff.EMPLOYEES.find((e) => e.id === employeeId)?.availability).toEqual(edited)
+    expect(getEmployee(employeeId)?.availability).toEqual(edited)
+    await state().createCompany('Summer Coffee')
+    expect(getEmployee(state().currentUserId)?.availability.vacationMode).toBe(false)
+    await state().switchCompany(originalCompany)
+    expect(getEmployee(employeeId)?.availability).toEqual(edited)
+    vi.resetModules()
+    const reloaded = (await import('./useStore')).useStore
+    await reloaded.getState().hydrate()
+    expect((await import('@/data/selectors')).getEmployee(employeeId)?.availability).toEqual(edited)
+  })
+
+  it('keeps the previous availability when browser storage rejects a demo save', async () => {
+    const { useStore } = await import('./useStore')
+    const state = useStore.getState
+    const { getEmployee } = await import('@/data/selectors')
+    await state().hydrate()
+    const employeeId = state().currentUserId
+    const previous = getEmployee(employeeId)!.availability
+    vi.spyOn(sessionStorage, 'setItem').mockImplementation(() => { throw new Error('Storage full') })
+    expect(await state().saveAvailability({ ...previous, preferred: 23 })).toMatch(/storage/)
+    expect(getEmployee(employeeId)?.availability).toBe(previous)
+    expect(state().availabilitySaving).toBe(false)
+    expect(state().toasts).toHaveLength(0)
+  })
+
+  it('prevents invalid live writes and waits for a scoped confirmation before replacing the profile', async () => {
+    const { state } = await setupLiveWorkspaces()
+    await state().hydrate()
+    const { getEmployee } = await import('@/data/selectors')
+    const employeeId = state().currentUserId
+    const previous = getEmployee(employeeId)!.availability
+    const edited = { ...previous, preferred: 37 }
+    const write = vi.spyOn(await import('@/data/remote'), 'updateAvailability')
+    expect(await state().saveAvailability({ ...edited, preferred: 50 })).toBeTruthy()
+    expect(await state().saveAvailability({ ...edited, min: Number.NaN })).toBeTruthy()
+    expect(await state().saveAvailability({ ...edited, windows: { 0: [590, 550] } })).toBeTruthy()
+    expect(await state().saveAvailability({ ...edited, unavailableDates: ['2030-06-31'] })).toBeTruthy()
+    expect(await state().saveAvailability({ ...edited, unavailableDates: ['2030-04-01'] })).toBeTruthy()
+    expect(await state().saveAvailability({ ...edited, preferredLocationIds: ['East-l-hq'] })).toBeTruthy()
+    expect(write).not.toHaveBeenCalled()
+    write.mockRejectedValueOnce(new Error('Offline'))
+    expect(await state().saveAvailability(edited)).toMatch(/try again/)
+    expect(getEmployee(employeeId)?.availability).toBe(previous)
+    write.mockResolvedValueOnce(edited)
+    expect(await state().saveAvailability(edited)).toBeNull()
+    expect(write).toHaveBeenCalledWith('North', employeeId, edited)
+    expect(getEmployee(employeeId)?.availability).toEqual(edited)
+    expect(sessionStorage.length).toBe(0)
+  })
+
+  it('suppresses a duplicate save and ignores a late response in another workspace', async () => {
+    const { state } = await setupLiveWorkspaces()
+    await state().hydrate()
+    const { getEmployee } = await import('@/data/selectors')
+    const edited = { ...getEmployee(state().currentUserId)!.availability, preferred: 37 }
+    const late = deferred<typeof edited>()
+    const write = vi.spyOn(await import('@/data/remote'), 'updateAvailability').mockReturnValue(late.promise)
+    const saving = state().saveAvailability(edited)
+    expect(state().availabilitySaving).toBe(true)
+    expect(await state().saveAvailability(edited)).toMatch(/already/)
+    expect(write).toHaveBeenCalledTimes(1)
+    await state().switchCompany('South')
+    late.resolve(edited)
+    await saving
+    expect(state().availabilitySaving).toBe(false)
+    expect(getEmployee(state().currentUserId)?.availability.preferred).toBe(30)
+    expect(state().toasts.some((t) => t.title === 'Availability saved')).toBe(false)
+  })
+})

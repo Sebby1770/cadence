@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { nextShift, pastShifts, upcomingShifts } from '@/data/selectors'
+import { isScheduled, liveStatus, nextShift, pastShifts, scheduledOn, upcomingShifts } from '@/data/selectors'
 import type { Employee, Location, Shift } from '@/data/types'
 import {
   buildIcs,
@@ -179,5 +179,23 @@ describe('personal schedule order', () => {
     const atEnd = new Date(2026, 7, 18, 2)
     expect(upcomingShifts(roster, 'e1', atEnd).map((s) => s.id)).toEqual(['early', 'late'])
     expect(pastShifts(roster, 'e1', atEnd)).toEqual([night])
+  })
+})
+
+describe('published roster', () => {
+  const overnight = shift({ id: 'late', date: '2026-08-18', start: 1320, end: 1560, employeeId: maya.id })
+
+  it('carries overnight work into the next day until the exact end time', () => {
+    const midnight = { ...overnight, id: 'midnight', end: 1440 }
+    expect(scheduledOn([midnight, overnight], '2026-08-19')).toEqual([overnight])
+    expect(liveStatus([overnight], maya, new Date(2026, 7, 19, 1, 59))).toBe('working')
+    expect(liveStatus([overnight], maya, new Date(2026, 7, 19, 2))).toBe('finished')
+  })
+
+  it('leaves drafts, requests and vacant shifts out of staffing and pay totals', () => {
+    const unassigned = { ...overnight, employeeId: null }
+    const roster: Shift[] = [unassigned, { ...overnight, status: 'pending' }, { ...overnight, status: 'draft' }]
+    expect(roster.filter(isScheduled)).toEqual([])
+    expect(liveStatus(roster, maya, new Date(2026, 7, 18, 23))).toBe('off')
   })
 })

@@ -5,10 +5,8 @@ import {
   ArrowUpRight,
   CalendarDays,
   CalendarPlus,
-  Check,
   ChevronLeft,
   ChevronRight,
-  Clock3,
   MapPin,
   Megaphone,
   Pin,
@@ -20,7 +18,7 @@ import {
   Users,
 } from 'lucide-react'
 import { Avatar } from '@/components/ui'
-import { getEmployee, locationName, positionName, shiftHours, shiftPay } from '@/data/selectors'
+import { getEmployee, isScheduled, locationName, positionName, shiftHours, shiftPay, workingNow } from '@/data/selectors'
 import type { Employee, Shift } from '@/data/types'
 import { useNow } from '@/hooks/useNow'
 import { addDays, dayLabel, dayNum, format, fullDate, iso, parseISO, shortDate, weekDates, shiftTime } from '@/lib/dates'
@@ -35,38 +33,28 @@ function timeRange(shift: Shift) {
   return `${minutesToLabel(shift.start)} – ${minutesToLabel(shift.end)}${shift.end >= 1440 ? ' (+1 day)' : ''}`
 }
 
-function NextShift({ next, now, showPhoto }: { next?: Shift; now: Date; showPhoto: boolean }) {
+function NextShift({ next, now }: { next?: Shift; now: Date }) {
   const active = next && shiftTime(next, next.start) <= now.getTime()
+  const day = next && (next.date === iso(now) ? 'Today'
+    : next.date === iso(addDays(now, 1)) ? 'Tomorrow' : format(parseISO(next.date), 'EEEE'))
   return (
     <section className="dash-feature" aria-labelledby="dash-next-title">
-      {showPhoto && <img className="dash-photo" src="/images/cafe-shift.webp" alt="" />}
+      <img className="dash-photo" src="/images/lakeside.webp" alt="" />
       <div className="dash-feature-copy">
-        <p className="dash-eyebrow dash-feature-label">
-          <span /> {active ? 'On shift now' : 'Your next shift'}
+        <p className="dash-feature-label">
+          <CalendarDays size={18} /> {active ? 'Current shift' : 'Next shift'}
         </p>
-        <h2 id="dash-next-title">{next ? positionName(next.positionId) : 'No upcoming shifts'}</h2>
+        {next && <p className="dash-feature-date">{day}, {shortDate(next.date)}</p>}
+        <h2 id="dash-next-title">{next ? timeRange(next) : 'No upcoming shifts'}</h2>
         {next ? (
-          <>
-            <p className="dash-feature-place">
-              <MapPin size={15} />
-              {locationName(next.locationId)}
-            </p>
-            <div className="dash-feature-time">
-              <span>
-                <CalendarDays size={16} />
-                {format(parseISO(next.date), 'EEE, MMM d')}
-              </span>
-              <span>
-                <Clock3 size={16} />
-                {timeRange(next)}
-              </span>
-            </div>
-          </>
+          <p className="dash-feature-place">
+            <MapPin size={17} /> {positionName(next.positionId)} · {locationName(next.locationId)}
+          </p>
         ) : (
-          <p className="dash-feature-place">Check the marketplace for your next shift.</p>
+          <p className="dash-feature-place">Find an opening that fits your week.</p>
         )}
         <Link className="dash-feature-link" to={next ? `/schedule?date=${next.date}` : '/marketplace'}>
-          {next ? 'View schedule' : 'Explore open shifts'} <ArrowRight size={15} />
+          {next ? 'View schedule' : 'Explore open shifts'} <ArrowRight size={17} />
         </Link>
       </div>
     </section>
@@ -77,45 +65,35 @@ function WeekSummary({ entries, employee }: { entries: Shift[]; employee?: Emplo
   const hours = entries.reduce((total, s) => total + shiftHours(s), 0)
   const earnings = entries.reduce((total, s) => total + shiftPay(s), 0)
   const goal = employee?.availability.preferred ?? 0
-  const ratio = goal > 0 ? Math.min(1, Math.max(0, hours / goal)) : 0
+  const progress = goal > 0 ? Math.min(100, Math.max(0, 100 * hours / goal)) : 0
   return (
     <section className="dash-panel dash-summary" aria-labelledby="dash-summary-title">
       <div className="dash-section-header">
-        <h2 id="dash-summary-title">Your week</h2>
-        <span className="dash-summary-icon" aria-hidden="true">
-          <Clock3 size={17} />
-        </span>
+        <h2 id="dash-summary-title">This week</h2>
+        <Link className="dash-text-link" to="/availability">
+          {goal ? 'Edit goal' : 'Set goal'} <ArrowUpRight size={16} />
+        </Link>
       </div>
-      <div className="dash-hours">
-        <strong>{Number(hours.toFixed(1))}</strong>
-        <span>hours scheduled</span>
-      </div>
-      {goal > 0 && (
-        <div className="dash-goal">
-          <div className="dash-meter" aria-hidden="true">
-            <div style={{ width: `${ratio * 100}%` }} />
+      <div className="dash-summary-body">
+        <div className="dash-hours" style={{
+          background: `conic-gradient(#315dfb, #8065fa ${progress * 0.65}%, #52b6ff ${progress}%, hsl(var(--secondary)) ${progress}%)`,
+        }}>
+          <div>
+            <strong>{Number(hours.toFixed(1))}h</strong>
+            <span>{goal ? `of ${goal}h goal` : 'scheduled'}</span>
           </div>
-          <p>
-            {hours >= goal ? (
-              <>
-                <Check size={13} /> {goal}h goal reached
-              </>
-            ) : (
-              `${formatHours(goal - hours)} to your ${goal}h goal`
-            )}
-          </p>
         </div>
-      )}
-      <dl className="dash-totals">
-        <div>
-          <dt>Scheduled shifts</dt>
-          <dd>{entries.length}</dd>
-        </div>
-        <div>
-          <dt>Estimated pay</dt>
-          <dd>{currency(earnings)}</dd>
-        </div>
-      </dl>
+        <dl className="dash-totals">
+          <div>
+            <dt>Shifts</dt>
+            <dd>{entries.length}</dd>
+          </div>
+          <div>
+            <dt>Estimated pay</dt>
+            <dd>{currency(earnings)}</dd>
+          </div>
+        </dl>
+      </div>
     </section>
   )
 }
@@ -220,7 +198,7 @@ export default function Dashboard() {
   const today = iso(now)
   const shifts = useStore((s) => s.shifts)
   const currentUserId = useStore((s) => s.currentUserId)
-  const isDemoCompany = useStore((s) => s.activeCompanyId === 'c-demo')
+  const clock = useStore((s) => s.clock)
   const isManager = useStore((s) => s.role !== 'employee')
   const announcements = useStore((s) => s.announcements)
   const swaps = useStore((s) => s.swaps)
@@ -228,13 +206,7 @@ export default function Dashboard() {
   const me = getEmployee(currentUserId)
 
   const week = weekDates(now)
-  const scheduled = useMemo(
-    () =>
-      shifts.filter(
-        (s) => s.employeeId && (s.status === 'published' || s.status === 'confirmed' || s.status === 'swap'),
-      ),
-    [shifts],
-  )
+  const scheduled = useMemo(() => shifts.filter(isScheduled), [shifts])
   const mine = useMemo(
     () =>
       scheduled
@@ -244,10 +216,7 @@ export default function Dashboard() {
   )
   const entries = mine.filter((s) => week.includes(s.date))
   const next = mine.find((s) => shiftTime(s, s.end) > now.getTime())
-  const working = scheduled
-    .filter((s) => shiftTime(s, s.start) <= now.getTime() && shiftTime(s, s.end) > now.getTime())
-    .map((s) => ({ shift: s, employee: getEmployee(s.employeeId) }))
-    .filter((item): item is { shift: Shift; employee: Employee } => !!item.employee)
+  const working = workingNow(scheduled, now)
   const team = [...new Map(working.map((item) => [item.employee.id, item])).values()]
   const open = shifts.filter((s) => !s.employeeId && s.status === 'open' && !hasShiftStarted(s, now)).length
   const overlap = findDoubleBooks(entries).length > 0
@@ -266,23 +235,17 @@ export default function Dashboard() {
     <div className="dash">
       <header className="dash-greeting">
         <div>
-          <p className="dash-eyebrow dash-dateline">
-            <span /> <time dateTime={today}>{format(now, 'EEEE, MMMM d, yyyy')}</time>
-          </p>
-          <h1>
-            {greeting}
-            {me?.firstName ? `, ${me.firstName}` : ''}.
-          </h1>
+          <h1>{greeting}{me?.firstName ? `, ${me.firstName}` : ''}</h1>
+          <time dateTime={today}>{format(now, 'EEEE, MMMM d, yyyy')}</time>
         </div>
         <Link className="dash-clock-link" to="/clock">
-          <Timer size={16} />
-          Time clock
-          <ArrowUpRight size={14} />
+          <Timer size={19} />
+          {clock.onBreak ? 'On break' : clock.clockedIn ? 'Clocked in' : 'Time clock'}
         </Link>
       </header>
 
       <div className="dash-grid">
-        <NextShift next={next} now={now} showPhoto={isDemoCompany} />
+        <NextShift next={next} now={now} />
         <WeekSummary entries={entries} employee={me} />
       </div>
 
@@ -309,14 +272,14 @@ export default function Dashboard() {
                 Icon: ShoppingBag,
                 label: 'Pick up a shift',
                 detail: plural(open, 'opening'),
-                color: 'sage',
+                color: 'blue',
               },
-              { to: '/swaps', Icon: Repeat2, label: 'Offer a shift', detail: '', color: 'gold' },
-              { to: '/leave?tab=new', Icon: CalendarPlus, label: 'Request leave', detail: '', color: 'clay' },
+              { to: '/swaps', Icon: Repeat2, label: 'Offer a shift', detail: '', color: 'violet' },
+              { to: '/leave?tab=new', Icon: CalendarPlus, label: 'Request leave', detail: '', color: 'orange' },
             ].map(({ to, Icon, label, detail, color }) => (
               <Link key={to} className="dash-action" to={to}>
                 <span className={`dash-action-icon ${color}`}>
-                  <Icon size={17} />
+                  <Icon size={20} />
                 </span>
                 <strong>{label}</strong>
                 {detail && <small>{detail}</small>}

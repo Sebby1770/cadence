@@ -31,12 +31,15 @@ function readSession(): DemoSession {
 
 export const demoSession = readSession()
 
-export function saveDemoWorkspace(workspace: DemoWorkspace) {
-  demoSession.activeId = workspace.company.id
-  demoSession.workspaces[workspace.company.id] = workspace
+export function saveDemoWorkspace(workspace: DemoWorkspace, requireStorage = false) {
+  const activeId = workspace.company.id
+  const workspaces = { ...demoSession.workspaces, [activeId]: workspace }
   try {
-    sessionStorage.setItem(key, JSON.stringify(demoSession))
-  } catch {
+    sessionStorage.setItem(key, JSON.stringify({ activeId, workspaces }))
+  } catch (error) {
+    if (requireStorage) throw error
     // The current tab can still switch workspaces if browser storage is unavailable.
   }
+  demoSession.activeId = activeId
+  demoSession.workspaces = workspaces
 }
