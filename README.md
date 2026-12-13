@@ -2,7 +2,7 @@
 
 Cadence is an employee scheduling and shift marketplace demo. Employees can see their week, find extra hours, and request shifts. Managers can review pickups, track staffing gaps, and see who is working across locations.
 
-![Cadence dashboard showing an upcoming shift, weekly hours, and the team roster](docs/dashboard.webp)
+![Cadence team dashboard with weekly staffing, labour estimates and requests](docs/dashboard.webp)
 
 ## Run locally
 
@@ -14,6 +14,15 @@ npm run dev
 ```
 
 Open the address Vite prints, usually http://localhost:5173. Without Supabase credentials, Cadence opens the fictional Cadence Coffee Co. roster. The workspace picker lets you create another sample company. Each company's roster, requests, and running clock are kept separately. Demo edits survive a reload in the same browser tab.
+
+## Plan a week
+
+Managers land on **Team overview**. Pick a location, week and day to explore staffing. The chart legend filters the chart and day list. Unfilled shifts include pending pickup requests. Paid hours and estimated labour include assigned shifts and deduct unpaid breaks. **My week** opens the personal dashboard.
+
+1. Choose **New shift** from the dashboard or schedule. Set the date, role, location, hours and break. An earlier end time means the next day.
+2. Leave the shift unassigned for marketplace pickup, or choose someone from the team. The editor checks for overlapping bookings and approved leave. Availability and weekly limits are advisory.
+3. Save the draft. Use **Drafts** on the schedule to edit or remove it. On phones, open **Filters** to find this option.
+4. Choose **Publish week** to review all drafts, including those hidden by filters. Confirm the count to publish. A connected workspace checks the reviewed versions again before committing the week.
 
 ## Find your next shift
 
@@ -55,7 +64,7 @@ npm run seed:apply
 
 These commands assume the Data API exposes the public schema and the demo roles have table privileges. Projects configured with explicit API grants need those grants on the demo tables before seeding.
 
-For an existing connected demo, apply pending migrations with `supabase db push`. The availability trigger checks working hours, date and location lists, and workspace membership of locations on new writes. Existing rows are left in place. The editor uses your local date to reject new days off in the past. The database also rejects newly added dates that have already passed in every time zone.
+For an existing connected demo, apply pending migrations with `supabase db push`. The roster migration adds transactional draft editing, removal and reviewed publishing. Each successful change creates an activity entry. The availability trigger checks working hours, date and location lists, and workspace membership of locations on new writes. Existing rows are left in place. The editor uses your local date to reject new days off in the past. The database also rejects newly added dates that have already passed in every time zone.
 
 PostgreSQL commits each pickup decision with its notification and audit entry. It also creates a workspace and its starter roster in a single transaction. Workspace reads follow Data API pagination. The app waits for the requested roster to load and offers a retry if the connection fails. Realtime change events refresh operational data for the active company. If the channel disconnects, a visible tab checks for changes every 30 seconds. Returning to the tab also refreshes the roster.
 

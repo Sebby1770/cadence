@@ -53,7 +53,7 @@ export function shiftsOn(shifts: Shift[], dateStr: string) {
 
 export function shiftsForEmployee(shifts: Shift[], employeeId: string) {
   return shifts
-    .filter((s) => s.employeeId === employeeId)
+    .filter((s) => s.employeeId === employeeId && isScheduled(s))
     .sort((a, b) => a.date.localeCompare(b.date) || a.start - b.start)
 }
 
@@ -79,7 +79,7 @@ export function pastShifts(shifts: Shift[], employeeId: string, now = new Date()
 /** Sum of this-ISO-week scheduled hours for an employee. */
 export function weeklyHours(shifts: Shift[], employeeId: string, weekDates: string[]) {
   return shifts
-    .filter((s) => s.employeeId === employeeId && weekDates.includes(s.date))
+    .filter((s) => s.employeeId === employeeId && isScheduled(s) && weekDates.includes(s.date))
     .reduce((acc, s) => acc + shiftHours(s), 0)
 }
 
@@ -121,7 +121,7 @@ export function coverage(shifts: Shift[], locationId: string, dateStr: string) {
   const loc = refLocation(locationId)
   if (!loc) return 1
   const scheduled = shiftsOn(shifts, dateStr).filter(
-    (s) => s.locationId === locationId && s.employeeId,
+    (s) => s.locationId === locationId && isScheduled(s),
   ).length
   return scheduled / loc.headcountTarget
 }

@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { TeamOverview } from './TeamOverview'
+import { Link, useSearchParams } from 'react-router-dom'
 import {
   ArrowRight,
   ArrowUpRight,
@@ -194,6 +195,7 @@ function Roster({ mine, today }: { mine: Shift[]; today: string }) {
 }
 
 export default function Dashboard() {
+  const [params, setParams] = useSearchParams()
   const now = useNow(60_000)
   const today = iso(now)
   const shifts = useStore((s) => s.shifts)
@@ -205,6 +207,8 @@ export default function Dashboard() {
   const leaves = useStore((s) => s.leaves)
   const me = getEmployee(currentUserId)
 
+  const canPlan = isManager && !!me && me.role !== 'employee'
+  const personal = !canPlan || params.get('view') === 'personal'
   const week = weekDates(now)
   const scheduled = useMemo(() => shifts.filter(isScheduled), [shifts])
   const mine = useMemo(
@@ -233,6 +237,14 @@ export default function Dashboard() {
 
   return (
     <div className="dash">
+      {canPlan && <div className="overview-toolbar">
+        <div role="group" aria-label="Dashboard view">
+          <button aria-pressed={!personal} onClick={() => setParams({})}><Users size={17} />Team overview</button>
+          <button aria-pressed={personal} onClick={() => setParams({ view: 'personal' })}><CalendarDays size={17} />My week</button>
+        </div>
+        {!personal && <Link className="dash-text-link" to="/clock"><Timer size={18} />{clock.onBreak ? 'On break' : clock.clockedIn ? 'Clocked in' : 'Time clock'}</Link>}
+      </div>}
+      {!personal ? <TeamOverview now={now} greeting={me?.firstName ? greeting + ', ' + me.firstName : greeting} /> : <>
       <header className="dash-greeting">
         <div>
           <h1>{greeting}{me?.firstName ? `, ${me.firstName}` : ''}</h1>
@@ -380,6 +392,7 @@ export default function Dashboard() {
           </Link>
         </div>
       </div>
+      </>}
     </div>
   )
 }

@@ -7,15 +7,17 @@ import {
 } from '@dnd-kit/core'
 import {
   ArrowRight, CalendarDays, ChevronDown, ChevronLeft, ChevronRight, Clock, Copy,
-  GripVertical, Rows3, Search, Send, SlidersHorizontal, Users, Wand2,
+  Plus, GripVertical, Rows3, Search, Send, SlidersHorizontal, Users, Wand2,
 } from 'lucide-react'
+import { ShiftEditor } from '@/components/schedule/ShiftEditor'
+import { PublishReview } from '@/components/schedule/PublishReview'
 import type { RosterAction } from '@/lib/rosterWeek'
 import { useStore } from '@/store/useStore'
 import { useNow } from '@/hooks/useNow'
 import { DEPARTMENTS, LOCATIONS } from '@/data/mock'
 import type { Shift } from '@/data/types'
 import {
-  departmentKey, departmentName, getEmployee, locationName, positionName, shiftHours, shiftPay,
+  departmentKey, departmentName, getEmployee, isScheduled, locationName, positionName, shiftHours, shiftPay,
 } from '@/data/selectors'
 import { cn, currency, formatHours, plural } from '@/lib/utils'
 import { addDays, dayLabel, dayNum, fullDate, iso, weekDates, weekRangeLabel, monthLabel, startOfWeek } from '@/lib/dates'
@@ -37,7 +39,19 @@ export default function Schedule() {
   const shifts = useStore((s) => s.shifts)
   const role = useStore((s) => s.role)
   const currentUserId = useStore((s) => s.currentUserId)
-  const moveShift = useStore((s) => s.moveShift)
+  const saveDraft = useStore((s) => s.saveDraft)
+  const addToast = useStore((s) => s.addToast)
+  const [review, setReview] = useState(false)
+  const [busyMove, setBusyMove] = useState(false)
+  async function moveShift(original: Shift, day: string) {
+    if (busyMove || day === original.date) return
+    setBusyMove(true)
+    const issue = await saveDraft({ ...original, date: day }, original)
+    setBusyMove(false)
+    if (issue) addToast({ title: issue, kind: 'error' })
+    else goTo(day)
+    setMoving(null)
+  }
   const changeRosterWeek = useStore((s) => s.changeRosterWeek)
   const [weekAction, setWeekAction] = useState<RosterAction | null>(null)
   const isManager = role !== 'employee' && ['manager', 'admin'].includes(getEmployee(currentUserId)?.role ?? '')
@@ -66,29 +80,57 @@ export default function Schedule() {
   const today = iso(now)
   const week = weekDates(cursor)
   const [department, setDepartment] = useState('')
-  const [location, setLocation] = useState('')
+  const location = LOCATIONS.find((l) => l.id === params.get('location'))?.id ?? ''
   const [search, setSearch] = useState('')
-  const [scope, setScope] = useState<'all' | 'mine' | 'open'>('all')
+  const requestedScope = params.get('scope')
+  const scope = (requestedScope === 'draft' && isManager) || requestedScope === 'mine' || requestedScope === 'open' || requestedScope === 'filled' || requestedScope === 'unfilled' ? requestedScope : 'all'
+  function setFilter(key: 'scope' | 'location', value: string) {
+    const next = new URLSearchParams(params)
+    if (!value || value === 'all') next.delete(key)
+    else next.set(key, value)
+    setParams(next, { replace: true })
+  }
+  const setScope = (value: string) => setFilter('scope', value)
+  const setLocation = (value: string) => setFilter('location', value)
   const [dense, setDense] = useState(false)
   const [building, setBuilding] = useState(false)
   const [showActions, setShowActions] = useState(false)
   const [showFilters, setShowFilters] = useState(false)
-  const [selected, setSelected] = useState<Shift | null>(null)
+  const shiftId = params.get('shift')
+  const requested = shiftId ? shifts.find((s) => s.id === shiftId && s.date === date) : undefined
+  const [editor, setEditor] = useState<{ original?: Shift } | null>(() =>
+    requested?.status === 'draft' && isManager ? { original: requested } : null)
+  const [selected, setSelected] = useState<Shift | null>(() => requested && requested.status !== 'draft' ? requested : null)
+  const closeDetail = () => {
+    setSelected(null)
+    setEditor(null)
+    if (params.has('shift')) {
+      const next = new URLSearchParams(params)
+      next.delete('shift')
+      setParams(next, { replace: true })
+    }
+  }
   const [moving, setMoving] = useState<Shift | null>(null)
   const [activeId, setActiveId] = useState<string | null>(null)
   const builder = isManager && building && view === 'week'
   const filtersActive = Boolean(department || location || search || scope !== 'all')
   const reset = () => {
     setDepartment('')
-    setLocation('')
     setSearch('')
-    setScope('all')
+    const next = new URLSearchParams(params)
+    next.delete('scope')
+    next.delete('location')
+    setParams(next, { replace: true })
   }
 
   const roster = useMemo(() => {
     const term = search.trim().toLowerCase()
     const days: Roster = new Map()
     for (const s of shifts) {
+      if (s.status === 'draft' && !isManager) continue
+      if (scope === 'filled' && !isScheduled(s)) continue
+      if (scope === 'unfilled' && s.status !== 'pending' && s.status !== 'open') continue
+      if (scope === 'draft' && s.status !== 'draft') continue
       if (department && s.departmentId !== department) continue
       if (location && s.locationId !== location) continue
       if (scope === 'mine' && s.employeeId !== currentUserId) continue
@@ -103,11 +145,13 @@ export default function Schedule() {
     }
     for (const day of days.values()) day.sort((a, b) => a.start - b.start || a.end - b.end || a.id.localeCompare(b.id))
     return days
-  }, [shifts, search, department, location, scope, currentUserId])
+  }, [shifts, search, department, location, scope, currentUserId, isManager])
 
-  const goTo = (day: string, nextView = view) => {
+  const goTo = (day: string, nextView = view, draftsOnly = false) => {
     const next = new URLSearchParams(params)
     next.set('date', day)
+    next.delete('shift')
+    if (draftsOnly) { next.set('scope', 'draft'); next.delete('location') }
     if (nextView === 'week') next.delete('view')
     else next.set('view', nextView)
     setParams(next, { replace: true })
@@ -126,7 +170,11 @@ export default function Schedule() {
     if (weekAction) return
     setWeekAction(action)
     try {
-      await changeRosterWeek(week[0], action)
+      const count = await changeRosterWeek(week[0], action)
+      if (action === 'publish') {
+        setReview(false)
+        if (count !== null && scope === 'draft') setScope('all')
+      }
     } finally {
       setWeekAction(null)
     }
@@ -140,14 +188,19 @@ export default function Schedule() {
   const onDragEnd = (e: DragEndEvent) => {
     setActiveId(null)
     const dropDate = String(e.over?.id ?? '')
-    if (builder && week.includes(dropDate)) moveShift(String(e.active.id), dropDate)
+    if (builder && activeShift && week.includes(dropDate)) void moveShift(activeShift, dropDate)
   }
   const selectDay = (day: string) => goTo(day, 'day')
   const selectedDay = roster.get(date) ?? []
   const weekShifts = week.flatMap((day) => roster.get(day) ?? [])
-  const draftCount = shifts.filter((shift) => shift.status === 'draft' && week.includes(shift.date)).length
+  const drafts = shifts.filter((shift) => shift.status === 'draft' && week.includes(shift.date))
+  const draftCount = drafts.length
+  const chooseShift = (shift: Shift) => {
+    if (isManager && shift.status === 'draft') setEditor({ original: shift })
+    else setSelected(shift)
+  }
   const agenda = (
-    <Agenda date={view === 'week' ? date : undefined} shifts={selectedDay} onSelect={setSelected} dense={dense}
+    <Agenda date={view === 'week' ? date : undefined} shifts={selectedDay} onSelect={chooseShift} dense={dense}
       onMove={builder ? setMoving : undefined} clear={filtersActive ? reset : undefined} />
   )
   const weekView = narrow ? (
@@ -167,7 +220,7 @@ export default function Schedule() {
       {agenda}
     </>
   ) : (
-    <WeekGrid week={week} today={today} roster={roster} dense={dense} onSelect={setSelected}
+    <WeekGrid week={week} today={today} roster={roster} dense={dense} onSelect={chooseShift}
       selectDay={selectDay} onMove={builder ? setMoving : undefined} />
   )
 
@@ -175,19 +228,20 @@ export default function Schedule() {
     <PageShell className="space-y-4 sm:space-y-5">
       <header ref={header} className="flex flex-wrap items-center justify-between gap-3">
         <h1 className="font-display text-[32px] font-bold leading-tight tracking-tight sm:text-4xl">Schedule</h1>
+        {isManager && <Button className="sm:order-last" onClick={() => setEditor({})}><Plus size={18} />New shift</Button>}
         {isManager && view === 'week' && (
           <>
             <button className={cn(control, 'sm:hidden')} aria-expanded={showActions} onClick={() => setShowActions(!showActions)}>
               Manage week <ChevronDown size={16} />
             </button>
-            <div className={cn('flex-wrap items-center gap-2 sm:flex', showActions ? 'flex' : 'hidden')}>
+            <div className={cn('flex-wrap items-center gap-2 sm:ml-auto sm:flex', showActions ? 'flex' : 'hidden')}>
               <Button variant={builder ? 'primary' : 'outline'} aria-pressed={builder} onClick={() => setBuilding(!building)}>
                 <Wand2 size={16} /> Builder
               </Button>
               <Button variant="outline" disabled={Boolean(weekAction)} onClick={() => updateWeek('copy')}>
                 <Copy size={16} /> {weekAction === 'copy' ? 'Copying…' : 'Copy last week'}
               </Button>
-              <Button disabled={Boolean(weekAction)} onClick={() => updateWeek('publish')}>
+              <Button variant="outline" disabled={Boolean(weekAction) || !draftCount} onClick={() => setReview(true)}>
                 <Send size={16} /> {weekAction === 'publish' ? 'Publishing…' : 'Publish week'}
                 {draftCount > 0 && <span className="rounded bg-primary-foreground/15 px-1.5 text-sm tabular">{draftCount}</span>}
               </Button>
@@ -230,11 +284,17 @@ export default function Schedule() {
           <RosterFilter label="All stores" options={LOCATIONS} value={location} onChange={setLocation} />
           <button aria-pressed={scope === 'mine'} className={cn(control, scope === 'mine' && activeControl)} onClick={() => setScope(scope === 'mine' ? 'all' : 'mine')}><Users size={16} />My shifts</button>
           <button aria-pressed={scope === 'open'} className={cn(control, scope === 'open' && activeControl)} onClick={() => setScope(scope === 'open' ? 'all' : 'open')}>Open shifts</button>
+          {isManager && <button aria-pressed={scope === 'draft'} className={cn(control, scope === 'draft' && activeControl)} onClick={() => setScope(scope === 'draft' ? 'all' : 'draft')}>Drafts</button>}
           {view !== 'month' && <button className={cn(control, dense && activeControl)} aria-pressed={dense} onClick={() => setDense(!dense)}><Rows3 size={16} />Compact</button>}
         </div>
+        {(scope === 'filled' || scope === 'unfilled') && <span className="text-sm font-semibold text-primary">{scope === 'filled' ? 'Assigned' : 'Unfilled'}</span>}
         {filtersActive && <button onClick={reset} className="rounded px-2 py-2 text-sm font-semibold text-primary hover:underline focus-ring">Clear filters</button>}
       </div>
 
+      {scope === 'draft' && isManager && <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-primary/30 bg-accent p-3 text-sm font-medium text-accent-foreground">
+        Showing drafts only. Select a draft to edit it.
+        {view === 'week' && draftCount > 0 && <Button size="sm" onClick={() => setReview(true)}>Review week</Button>}
+      </div>}
       {builder && (
         <div className="flex items-center gap-2 rounded-lg border border-primary/25 bg-accent px-4 py-3 text-sm text-accent-foreground">
           <Wand2 size={18} className="shrink-0" />
@@ -263,12 +323,22 @@ export default function Schedule() {
       {view === 'day' && agenda}
       {view === 'month' && <MonthGrid cursor={cursor} today={today} roster={roster} onDay={selectDay} />}
 
+      {isManager && editor && <ShiftEditor date={date} original={editor.original} locationId={location}
+        onClose={closeDetail} onSaved={(day) => {
+          setEditor(null)
+          setDepartment('')
+          setSearch('')
+          goTo(day, 'week', true)
+        }} />}
+      {isManager && review && <PublishReview drafts={drafts} range={rangeLabel} saving={!!weekAction}
+        onClose={() => setReview(false)} onEdit={(original) => { setReview(false); setEditor({ original }) }}
+        onPublish={() => void updateWeek('publish')} />}
       {builder && moving && (
         <Modal open title="Move shift" description={`${positionName(moving.positionId)} · ${shiftRange(moving)}`} onClose={() => setMoving(null)}>
           <div className="grid gap-1 p-3">
             {week.map((day) => (
               <button key={day} className="flex items-center justify-between rounded-lg px-3 py-2.5 text-left font-medium hover:bg-secondary focus-ring disabled:text-muted-foreground"
-                disabled={day === moving.date} onClick={() => { moveShift(moving.id, day); setMoving(null); goTo(day) }}>
+                disabled={busyMove || day === moving.date} onClick={() => void moveShift(moving, day)}>
                 {fullDate(day)}{day === moving.date ? <span className="text-sm">Current day</span> : <ArrowRight size={16} />}
               </button>
             ))}
@@ -278,9 +348,9 @@ export default function Schedule() {
       {selected && (selected.status === 'open' || selected.status === 'pending') ? (
         <PickupDialog key={selected.id} shiftId={selected.id}
           reviewerFor={isManager && selected.status === 'pending' ? selected.employeeId ?? undefined : undefined}
-          onClose={() => setSelected(null)} />
+          onClose={closeDetail} />
       ) : (
-        <ShiftModal shift={selected} onClose={() => setSelected(null)} currentUserId={currentUserId}
+        <ShiftModal shift={selected} onClose={closeDetail} currentUserId={currentUserId}
           onSwap={() => { setSelected(null); navigate('/swaps') }} />
       )}
     </PageShell>
@@ -354,7 +424,7 @@ function WeekGrid({ week, today, roster, dense, onSelect, selectDay, onMove }: {
               <span className="text-sm text-muted-foreground">{plural(day.length, 'shift')}</span>
             </button>
             <div className="space-y-2 p-1.5 xl:p-2">
-              {day.slice(0, limit).map((shift) => onMove ? (
+              {day.slice(0, limit).map((shift) => onMove && !['pending', 'swap'].includes(shift.status) ? (
                 <DraggableShift key={shift.id} shift={shift} onMove={onMove} onSelect={onSelect} compact={dense} />
               ) : <ShiftChip key={shift.id} shift={shift} onClick={() => onSelect(shift)} compact={dense} />)}
               {day.length === 0 && <p className="py-6 text-center text-sm text-muted-foreground">No shifts</p>}
@@ -388,7 +458,7 @@ function Agenda({ date, shifts, onSelect, dense, onMove, clear }: {
           {shifts.map((shift) => (
             <li key={shift.id} className="flex min-w-0 items-center">
               <AgendaShift shift={shift} onClick={() => onSelect(shift)} compact={dense} />
-              {onMove && <Button variant="outline" size="sm" className="mr-2" onClick={() => onMove(shift)}>Move</Button>}
+              {onMove && !['pending', 'swap'].includes(shift.status) && <Button variant="outline" size="sm" className="mr-2" onClick={() => onMove(shift)}>Move</Button>}
             </li>
           ))}
         </ol>

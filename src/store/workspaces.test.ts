@@ -255,3 +255,36 @@ describe('employee availability', () => {
     expect(state().toasts.some((t) => t.title === 'Availability saved')).toBe(false)
   })
 })
+
+describe('manager shift drafts', () => {
+  it('saves, edits, rejects stale updates and removes only current drafts', async () => {
+    const { useStore } = await import('./useStore')
+    const state = useStore.getState
+    await state().hydrate()
+    const input = { ...state().shifts[0], date: '2031-12-15', employeeId: null, note: 'New draft' }
+    state().setRole('employee')
+    expect(await state().saveDraft(input)).toMatch(/manager/)
+    state().setRole('manager')
+    expect(await state().saveDraft(input)).toBeNull()
+    const original = state().shifts.find((s) => s.note === input.note)!
+    expect(original.status).toBe('draft')
+    expect(await state().saveDraft({ ...original, note: 'Updated' }, original)).toBeNull()
+    expect(await state().saveDraft(input, original)).toMatch(/changed/)
+    expect(await state().discardDraft(original)).toMatch(/changed/)
+    const latest = state().shifts.find((s) => s.id === original.id)!
+    expect(latest.note).toBe('Updated')
+    expect(await state().discardDraft(latest)).toBeNull()
+    expect(state().shifts.some((s) => s.id === original.id)).toBe(false)
+    expect(state().audit.slice(0, 3).map((a) => a.action)).toEqual(['shift.discard', 'shift.draft', 'shift.draft'])
+  })
+
+  it('keeps the loaded schedule intact when storage rejects a write', async () => {
+    const { useStore } = await import('./useStore')
+    const state = useStore.getState
+    await state().hydrate()
+    const before = state().shifts
+    vi.spyOn(sessionStorage, 'setItem').mockImplementation(() => { throw new Error('Quota exceeded') })
+    expect(await state().saveDraft({ ...before[0], employeeId: null })).toMatch(/storage/)
+    expect(state().shifts).toBe(before)
+  })
+})

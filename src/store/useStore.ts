@@ -14,6 +14,7 @@ import {
   SWAP_REQUESTS,
   setReferenceData,
 } from '@/data/mock'
+import { draftIssue } from '@/lib/shiftDraft'
 import { availabilityIssue } from '@/lib/availability'
 import { changeDemoWeek, isRosterMonday, type RosterAction, type RosterChanges } from '@/lib/rosterWeek'
 import { pickupIssue, pickupMessages, reviewIssue, type PickupAction, type PickupResult } from '@/lib/pickup'
@@ -28,6 +29,8 @@ import {
   fetchReference,
   managePickup,
   manageRosterWeek,
+  discardRosterDraft,
+  saveRosterDraft,
   remote,
   setActiveCompany,
   subscribeOperational,
@@ -110,8 +113,8 @@ interface StoreState {
   pickUpShift: (shiftId: string) => Promise<boolean>
   decidePickup: (shiftId: string, expectedEmployeeId: string, approve: boolean) => Promise<boolean>
   releaseShift: (shiftId: string) => void
-  moveShift: (shiftId: string, newDate: string) => void
-  assignShift: (shiftId: string, employeeId: string | null) => void
+  discardDraft: (original: Shift) => Promise<string | null>
+  saveDraft: (draft: Shift, original?: Shift) => Promise<string | null>
   offerShift: (shiftId: string, kind: SwapRequest['kind'], toEmployeeId?: string | null, message?: string) => void
   respondToSwap: (swapId: string, accept: boolean) => void
   approveSwap: (swapId: string) => void
@@ -411,21 +414,86 @@ export const useStore = create<StoreState>()(
           logAudit('shift.release', 'shift', shiftId, 'Released a shift to the marketplace')
         },
 
-        moveShift: (shiftId, newDate) => {
-          const shift = get().shifts.find((sh) => sh.id === shiftId)
-          if (!shift || shift.date === newDate) return
-          set((s) => ({ shifts: s.shifts.map((sh) => (sh.id === shiftId ? { ...sh, date: newDate, status: 'draft' as const } : sh)) }))
-          get().addToast({ title: 'Shift rescheduled', description: 'Remember to re-publish the roster.', kind: 'success' })
-          remote.updateShift(shiftId, { date: newDate, status: 'draft' })
-          logAudit('shift.move', 'shift', shiftId, `Rescheduled a ${positionName(shift.positionId)} shift to ${newDate}`)
+        discardDraft: async (original) => {
+          const { activeCompanyId, currentUserId, role, backend, shifts } = get()
+          const actor = getEmployee(currentUserId)
+          if (!actor || actor.role === 'employee' || role === 'employee') return 'Only managers can discard drafts.'
+          const current = shifts.find((s) => s.id === original.id)
+          if (!current || current.status !== 'draft' || current.updatedAt !== original.updatedAt) return 'This draft has changed. Reopen the roster.'
+          const version = loadVersion
+          try {
+            const audit: AuditEntry = backend === 'supabase'
+              ? await discardRosterDraft(activeCompanyId, currentUserId, original)
+              : { id: uid('au'), actorId: currentUserId, companyId: activeCompanyId, action: 'shift.discard',
+                  entity: 'shift', entityId: original.id, createdAt: new Date().toISOString(),
+                  summary: `Removed draft for ${original.date}.` }
+            if (version !== loadVersion || activeCompanyId !== get().activeCompanyId) return 'Workspace changed.'
+            const next = { shifts: get().shifts.filter((s) => s.id !== original.id),
+              audit: [audit, ...get().audit.filter((e) => e.id !== audit.id)].slice(0, 200) }
+            if (backend === 'mock') saveDemoWorkspace({ ...demoSession.workspaces[activeCompanyId], ...next }, true)
+            else ++refreshVersion
+            set(next)
+            get().addToast({ title: 'Draft removed', kind: 'info' })
+            return null
+          } catch {
+            if (backend === 'supabase' && version === loadVersion) void refreshOps()
+            return 'Couldn’t remove this draft. Check the latest roster and try again.'
+          }
         },
 
-        assignShift: (shiftId, employeeId) => {
-          const status = employeeId ? 'draft' : 'open'
-          set((s) => ({ shifts: s.shifts.map((sh) => (sh.id === shiftId ? { ...sh, employeeId, status: status as Shift['status'] } : sh)) }))
-          remote.updateShift(shiftId, { employee_id: employeeId, status })
-          const who = employeeId ? getEmployee(employeeId)?.firstName ?? 'a teammate' : null
-          logAudit('shift.assign', 'shift', shiftId, who ? `Assigned a shift to ${who}` : 'Unassigned a shift')
+        saveDraft: async (draft, original) => {
+          const { activeCompanyId, currentUserId, role, backend, shifts, leaves, hydrated } = get()
+          const actor = getEmployee(currentUserId)
+          if (!hydrated || !actor || role === 'employee' || actor.role === 'employee') return 'Only managers can change the roster.'
+          const existing = original && shifts.find((s) => s.id === original.id)
+          const stale = 'This shift changed. Reopen it to see the latest details.'
+          if (original && (!existing || existing.updatedAt !== original.updatedAt || existing.status !== original.status
+            || !['draft', 'open', 'published', 'confirmed'].includes(existing.status))) return stale
+          const reference = getReferenceData()
+          const position = reference.positions.find((p) => p.id === draft.positionId)
+          if (!position || !reference.locations.some((l) => l.id === draft.locationId)
+            || (draft.employeeId && !getEmployee(draft.employeeId))) return 'Choose a role, location and team member from this workspace.'
+          const shift: Shift = {
+            ...existing, id: existing?.id ?? uid('shift'), date: draft.date, start: draft.start, end: draft.end,
+            breakMin: draft.breakMin ?? 0, positionId: position.id, departmentId: position.departmentId,
+            locationId: draft.locationId, employeeId: draft.employeeId, status: 'draft', note: draft.note?.trim(),
+            requiredSkills: existing?.positionId === position.id ? existing.requiredSkills : [],
+            distanceMi: existing?.locationId === draft.locationId ? existing.distanceMi : undefined,
+            updatedAt: uid('revision'),
+          }
+          const issue = draftIssue(shift, shifts, leaves)
+          if (issue) return issue
+          const version = loadVersion
+          let saved = shift
+          let audit: AuditEntry
+          if (backend === 'supabase') {
+            try {
+              const result = await saveRosterDraft(activeCompanyId, currentUserId, shift, existing)
+              if (version !== loadVersion || get().activeCompanyId !== activeCompanyId) return 'Workspace changed.'
+              ++refreshVersion
+              saved = result.shift
+              audit = result.audit
+            } catch (error) {
+              if (version === loadVersion) void refreshOps()
+              const code = (error as { code?: string })?.code
+              if (code === '40001') return stale
+              if (code === '23P01') return 'The employee has another booking or approved leave. Choose someone else.'
+              return 'Couldn’t save this draft. Check your connection and try again.'
+            }
+          } else {
+            audit = { id: uid('au'), companyId: activeCompanyId, actorId: currentUserId, action: 'shift.draft',
+              entity: 'shift', entityId: shift.id, createdAt: new Date().toISOString(),
+              summary: `${existing ? 'Updated' : 'Created'} ${position.name} draft for ${shift.date}.` }
+          }
+          const next = { shifts: [...get().shifts.filter((s) => s.id !== saved.id), saved],
+            audit: [audit, ...get().audit.filter((a) => a.id !== audit.id)].slice(0, 200) }
+          if (backend === 'mock') {
+            try { saveDemoWorkspace({ ...demoSession.workspaces[activeCompanyId], ...next }, true) }
+            catch { return 'Couldn’t save in this tab. Check browser storage and try again.' }
+          }
+          set(next)
+          get().addToast({ title: 'Draft saved', description: 'Publish the week to share the change.', kind: 'success' })
+          return null
         },
 
         offerShift: (shiftId, kind, toEmployeeId = null, message) => {
@@ -564,13 +632,26 @@ export const useStore = create<StoreState>()(
             get().addToast({ title: 'A workspace manager and a valid roster week are required.', kind: 'error' })
             return null
           }
+          const end = Date.parse(monday) + 7 * 86400000
+          const drafts = shifts.filter((s) => s.status === 'draft' && s.date >= monday && Date.parse(s.date) < end)
+          if (action === 'publish') {
+            const blocked = drafts.find((s) => draftIssue(s, shifts, get().leaves))
+            if (blocked) {
+              get().addToast({ title: 'Resolve draft conflicts before publishing.', kind: 'error' })
+              return null
+            }
+          }
           let result: RosterChanges
           if (backend === 'supabase') {
             try {
-              result = await manageRosterWeek(activeCompanyId, currentUserId, monday, action)
-            } catch {
+              result = action === 'publish'
+                ? await manageRosterWeek(activeCompanyId, currentUserId, monday, action, drafts)
+                : await manageRosterWeek(activeCompanyId, currentUserId, monday, action)
+            } catch (error) {
               if (get().activeCompanyId === activeCompanyId) {
-                get().addToast({ title: 'Couldn’t update the roster', description: 'Check your connection and try again.', kind: 'error' })
+                const changed = ['40001', '23P01'].includes((error as { code?: string })?.code ?? '')
+                if (changed) void refreshOps()
+                get().addToast({ title: 'Couldn’t update the roster', description: changed ? 'The roster changed. Review the latest drafts before publishing.' : 'Check your connection and try again.', kind: 'error' })
               }
               return null
             }

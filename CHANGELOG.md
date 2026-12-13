@@ -9,6 +9,10 @@ that records every schedule change, swap, leave decision, and workspace event.
 
 ## Unreleased
 
+- Added the manager dashboard with weekly coverage by location, labour estimates, shift details, and a request queue.
+- Added shift creation, editing, removal, assignment suggestions, and a full-week publication review. PostgreSQL rejects conflicting bookings and stale draft updates and records roster changes in the activity log.
+- Excluded unpublished drafts and pending pickups from employee schedules, coverage, and assigned hours.
+
 - Introduced a higher-contrast workspace, a collapsible sidebar, and a persistent text-size control. The dashboard now shows shift times over a custom illustration and compares scheduled hours with the weekly goal.
 - Added roster search, mobile day agendas, and a day picker for moving shifts without dragging. Overnight staffing now carries through midnight and excludes unapproved requests.
 - Added an unread conversation filter and separate drafts for each conversation. Improved the marketplace filters and request review layout on phones.

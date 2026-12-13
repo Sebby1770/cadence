@@ -196,6 +196,7 @@ describe('published roster', () => {
     const unassigned = { ...overnight, employeeId: null }
     const roster: Shift[] = [unassigned, { ...overnight, status: 'pending' }, { ...overnight, status: 'draft' }]
     expect(roster.filter(isScheduled)).toEqual([])
+    expect(upcomingShifts(roster, maya.id, new Date(2026, 7, 18, 14))).toEqual([])
     expect(liveStatus(roster, maya, new Date(2026, 7, 18, 23))).toBe('off')
   })
 })

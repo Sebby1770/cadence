@@ -6,7 +6,7 @@ import { useStore } from '@/store/useStore'
 import { useNow } from '@/hooks/useNow'
 import { EMPLOYEES, LOCATIONS } from '@/data/mock'
 import type { Location, Shift } from '@/data/types'
-import { coverage, laborCost, positionName, shiftsOn } from '@/data/selectors'
+import { coverage, isScheduled, laborCost, positionName, shiftsOn } from '@/data/selectors'
 import { cn, currency, seededRandom } from '@/lib/utils'
 import { iso } from '@/lib/dates'
 import { Avatar, Badge, Card, Progress } from '@/components/ui'
@@ -118,7 +118,7 @@ export default function Locations() {
 
 function LocationDetail({ loc, shifts, today }: { loc: Location; shifts: Shift[]; today: string }) {
   const dayShifts = shiftsOn(shifts, today).filter((s) => s.locationId === loc.id)
-  const staffed = dayShifts.filter((s) => s.employeeId)
+  const staffed = dayShifts.filter(isScheduled)
   const open = dayShifts.filter((s) => s.status === 'open')
   const managers = EMPLOYEES.filter((e) => e.role !== 'employee' && e.homeLocationId === loc.id)
   const cost = laborCost(staffed)
@@ -127,10 +127,10 @@ function LocationDetail({ loc, shifts, today }: { loc: Location; shifts: Shift[]
   const hours = useMemo(() => {
     return Array.from({ length: 8 }, (_, i) => {
       const hour = 8 + i * 2
-      const active = dayShifts.filter((s) => s.employeeId && s.start <= hour * 60 && s.end > hour * 60).length
+      const active = staffed.filter((s) => s.start <= hour * 60 && s.end > hour * 60).length
       return { hour, active, busy: seededRandom(`${loc.id}-${hour}`) }
     })
-  }, [dayShifts, loc.id])
+  }, [staffed, loc.id])
   const maxActive = Math.max(1, ...hours.map((h) => h.active))
 
   return (

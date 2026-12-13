@@ -60,3 +60,5 @@ jobs:
         run: psql -v ON_ERROR_STOP=1 -f scripts/tests/roster-week.sql
       - name: Verify employee availability
         run: psql -v ON_ERROR_STOP=1 -f scripts/tests/availability.sql
+      - name: Verify draft creation, editing and publication
+        run: psql -v ON_ERROR_STOP=1 -f scripts/tests/shift-drafts.sql

@@ -30,6 +30,7 @@ export const setActiveCompany = (id: string) => {
 /* ---- Row → app-type mappers ---- */
 
 const toShift = (r: any): Shift => ({
+  updatedAt: r.updated_at ?? undefined,
   id: r.id,
   copyKey: r.copy_key ?? undefined,
   date: r.date,
@@ -344,12 +345,38 @@ export async function managePickup(
   }
 }
 
-export async function manageRosterWeek(companyId: string, actorId: string, monday: string, action: RosterAction): Promise<RosterChanges> {
+export async function saveRosterDraft(companyId: string, actorId: string, shift: Shift, original?: Shift) {
   const client = getSupabase()
   if (!client) throw new Error('Supabase is not configured')
-  const { data, error } = await client.rpc('manage_roster_week', {
-    p_company_id: companyId, p_actor_id: actorId, p_monday: monday, p_action: action,
+  const { data, error } = await client.rpc('save_roster_draft', {
+    p_company: companyId, p_actor: actorId, p_id: original?.id ?? null, p_expected: original?.updatedAt ?? null,
+    p_date: shift.date, p_start: shift.start, p_end: shift.end, p_break: shift.breakMin ?? 0,
+    p_position: shift.positionId, p_location: shift.locationId, p_employee: shift.employeeId, p_note: shift.note ?? '',
   })
+  if (error) throw error
+  if (!data?.shift || !data.audit) throw new Error('Missing shift receipt')
+  return { shift: toShift(data.shift), audit: toAudit(data.audit) }
+}
+
+export async function discardRosterDraft(companyId: string, actorId: string, original: Shift) {
+  const client = getSupabase()
+  if (!client) throw new Error('Supabase is not configured')
+  const { data, error } = await client.rpc('discard_roster_draft', {
+    p_company: companyId, p_actor: actorId, p_id: original.id, p_expected: original.updatedAt ?? null,
+  })
+  if (error) throw error
+  return toAudit(data)
+}
+
+export async function manageRosterWeek(companyId: string, actorId: string, monday: string, action: RosterAction, drafts: Shift[] = []): Promise<RosterChanges> {
+  const client = getSupabase()
+  if (!client) throw new Error('Supabase is not configured')
+  const week = { p_company_id: companyId, p_actor_id: actorId, p_monday: monday }
+  const { data, error } = action === 'publish'
+    ? await client.rpc('publish_reviewed_week', {
+        ...week, p_reviewed: drafts.map((s) => ({ id: s.id, updated_at: s.updatedAt ?? null })),
+      })
+    : await client.rpc('manage_roster_week', { ...week, p_action: action })
   if (error) throw error
   if (!Array.isArray(data?.shifts)) throw new Error('Invalid roster response')
   return {
