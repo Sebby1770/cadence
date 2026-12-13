@@ -30,6 +30,18 @@ Select **View schedule** on the dashboard to jump to your next shift. On a phone
 
 Choose **Edit goal** in the weekly summary to change your preferred hours. In **Availability**, set working windows, days off, and preferred locations. Select **Save changes** to update the current workspace. In demo mode the changes last for the browser tab. Connected workspaces store them on the employee record. The weekly ring compares scheduled paid hours with your preferred hours.
 
+## Track a shift
+
+Open **Time clock**, choose your location and clock in. The timer counts working time and pauses during breaks. You can start or end a break from any workspace page. Choose **Clock out** to review the totals and confirm. An open break will end with the shift.
+
+![Cadence time clock with recorded work, breaks and scheduled hours](docs/time-clock.webp)
+
+- **My week** compares recorded work with scheduled paid hours. The manager dashboard separates people who clocked in from those scheduled to work.
+- Expand a timesheet row to see the full shift and each break. Weekly totals split overnight work at local Monday midnight. The live total includes the current shift.
+- **Export CSV** includes completed entries in the selected week and filter. The file uses local timestamps with UTC offsets and durations in seconds. Managers can select **Team** and filter by employee.
+
+Local demos keep time entries in the current browser tab. Connected demos use database timestamps and reject outdated actions from another tab. Each successful action updates the time entry and the activity log together. A chosen location is self-reported.
+
 ## Try a shift pickup
 
 1. Open **Marketplace** and filter by location, team, or schedule fit. Select a shift to see its times, unpaid break, required skills, and estimated pay.
@@ -64,7 +76,9 @@ npm run seed:apply
 
 These commands assume the Data API exposes the public schema and the demo roles have table privileges. Projects configured with explicit API grants need those grants on the demo tables before seeding.
 
-For an existing connected demo, apply pending migrations with `supabase db push`. The roster migration adds transactional draft editing, removal and reviewed publishing. Each successful change creates an activity entry. The availability trigger checks working hours, date and location lists, and workspace membership of locations on new writes. Existing rows are left in place. The editor uses your local date to reject new days off in the past. The database also rejects newly added dates that have already passed in every time zone.
+For an existing connected demo, apply pending migrations with `supabase db push`. The [time entries migration](supabase/migrations/20261214000100_time_entries.sql) enables the shared clock. Finish any old browser-only timers before upgrading a connected demo. They are not imported into the database. Scheduling remains available while the clock migration is pending.
+
+The roster migration adds transactional draft editing, removal and reviewed publishing. Each successful change creates an activity entry. The availability trigger checks working hours, date and location lists, and workspace membership of locations on new writes. Existing rows are left in place. The editor uses your local date to reject new days off in the past. The database also rejects newly added dates that have already passed in every time zone.
 
 PostgreSQL commits each pickup decision with its notification and audit entry. It also creates a workspace and its starter roster in a single transaction. Workspace reads follow Data API pagination. The app waits for the requested roster to load and offers a retry if the connection fails. Realtime change events refresh operational data for the active company. If the channel disconnects, a visible tab checks for changes every 30 seconds. Returning to the tab also refreshes the roster.
 
@@ -80,7 +94,7 @@ For local Supabase development, `npm run seed:generate` regenerates `supabase/se
 ## Development and verification
 
 ```sh
-npm test         # Staffing calculations, pickup decisions, workspace lifecycle
+npm test         # Staffing, pickup decisions, time tracking, workspace lifecycle
 npm run lint     # TypeScript checks
 npm run build    # Type-check and build the production client
 npm run preview  # Serve the production build

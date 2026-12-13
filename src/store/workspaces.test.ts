@@ -103,7 +103,7 @@ async function setupLiveWorkspaces() {
     return workspace
   }
   const operations = (id: string): OperationalData => ({
-    shifts: companyData(id).shifts, notifications: [], swaps: [], leaves: [], threads: [], recognition: [], announcements: [],
+    timeEntries: [], shifts: companyData(id).shifts, notifications: [], swaps: [], leaves: [], threads: [], recognition: [], announcements: [],
   })
   vi.spyOn(remote, 'fetchCompanies').mockResolvedValue(workspaces.map((w) => w.company))
   vi.spyOn(remote, 'fetchReference').mockImplementation(async (id) => companyData(id).reference)
@@ -286,5 +286,87 @@ describe('manager shift drafts', () => {
     vi.spyOn(sessionStorage, 'setItem').mockImplementation(() => { throw new Error('Quota exceeded') })
     expect(await state().saveDraft({ ...before[0], employeeId: null })).toMatch(/storage/)
     expect(state().shifts).toBe(before)
+  })
+})
+
+describe('recorded time', () => {
+  it('restores completed demo time, breaks and activity after a reload', async () => {
+    const state = (await import('./useStore')).useStore.getState
+    await state().hydrate()
+    const location = state().shifts[0].locationId
+    const start = Date.now()
+    expect(await state().clockIn('missing')).toBe(false)
+    expect(await state().clockIn(location)).toBe(true)
+    expect(await state().clockIn(location)).toBe(false)
+    vi.setSystemTime(start + 5000)
+    await state().toggleBreak()
+    vi.setSystemTime(start + 8000)
+    await state().toggleBreak()
+    vi.setSystemTime(start + 11000)
+    await state().toggleBreak()
+    vi.setSystemTime(start + 12000)
+    expect(await state().clockOut()).toBe(true)
+    expect(await state().clockOut()).toBe(false)
+    vi.resetModules()
+    const restored = (await import('./useStore')).useStore.getState
+    await restored().hydrate()
+    expect(restored().clock.clockedIn).toBe(false)
+    expect(restored().timeEntries).toHaveLength(1)
+    expect(restored().timeEntries[0]).toMatchObject({
+      start, end: start + 12000, locationId: location,
+      breaks: [{ start: start + 5000, end: start + 8000 }, { start: start + 11000, end: start + 12000 }],
+    })
+    expect(restored().audit.map((a) => a.action).slice(0, 5)).toEqual([
+      'clock.out', 'clock.pause', 'clock.resume', 'clock.pause', 'clock.in',
+    ])
+  })
+
+  it('keeps the running clock and audit intact when browser storage fails', async () => {
+    const state = (await import('./useStore')).useStore.getState
+    await state().hydrate()
+    await state().clockIn(state().shifts[0].locationId)
+    const before = state()
+    vi.spyOn(sessionStorage, 'setItem').mockImplementation(() => { throw new Error('Storage full') })
+    expect(await state().clockOut()).toBe(false)
+    expect(state().clock.clockedIn).toBe(true)
+    expect(state().timeEntries).toBe(before.timeEntries)
+    expect(state().audit).toBe(before.audit)
+    expect(state().clockSaving).toBe(false)
+  })
+
+  it('blocks duplicate submissions and ignores late receipts after switching companies', async () => {
+    const { state } = await setupLiveWorkspaces()
+    await state().hydrate()
+    const remote = await import('@/data/remote')
+    const pending = deferred<Awaited<ReturnType<typeof remote.recordClockEvent>>>()
+    const write = vi.spyOn(remote, 'recordClockEvent').mockReturnValueOnce(pending.promise)
+    const locationId = state().shifts[0].locationId
+    const employeeId = state().currentUserId
+    const saving = state().clockIn(locationId)
+    expect(state().clockSaving).toBe(true)
+    expect(state().clock.clockedIn).toBe(false)
+    expect(await state().clockIn(locationId)).toBe(false)
+    expect(write).toHaveBeenCalledTimes(1)
+    await state().switchCompany('East')
+    pending.resolve({
+      entry: { id: 'late', employeeId, locationId, start: Date.now(), end: null, breaks: [], version: 1 },
+      audit: { id: 'late', companyId: 'North', actorId: employeeId, action: 'clock.in', entity: 'time_entry', entityId: 'late', summary: 'Started', createdAt: new Date().toISOString() },
+    })
+    expect(await saving).toBe(false)
+    expect(state()).toMatchObject({ activeCompanyId: 'East', clockSaving: false, timeEntries: [], audit: [] })
+  })
+
+  it('refreshes an outdated connected clock without retrying the action on a new shift', async () => {
+    const { state, operations, fetchOps } = await setupLiveWorkspaces()
+    await state().hydrate()
+    const current = { id: 'new', employeeId: state().currentUserId, locationId: state().shifts[0].locationId, start: Date.now(), end: null, breaks: [], version: 1 }
+    fetchOps.mockResolvedValueOnce({ ...operations('North'), timeEntries: [current] })
+    const write = vi.spyOn(await import('@/data/remote'), 'recordClockEvent').mockRejectedValueOnce({ code: '40001' })
+    expect(await state().clockIn(current.locationId)).toBe(false)
+    expect(write).toHaveBeenCalledTimes(1)
+    expect(state().timeEntries).toEqual([current])
+    expect(state().clock.clockedIn).toBe(true)
+    expect(state().clockSaving).toBe(false)
+    expect(localStorage.getItem('cadence-store')).not.toContain('clock')
   })
 })

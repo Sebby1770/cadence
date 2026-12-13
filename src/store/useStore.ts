@@ -14,6 +14,7 @@ import {
   SWAP_REQUESTS,
   setReferenceData,
 } from '@/data/mock'
+import { activeEntry, clockFrom, clockLabels, restoreClock, tickEntry, type ClockAction, type ClockState, type TimeEntry } from '@/lib/timeClock'
 import { draftIssue } from '@/lib/shiftDraft'
 import { availabilityIssue } from '@/lib/availability'
 import { changeDemoWeek, isRosterMonday, type RosterAction, type RosterChanges } from '@/lib/rosterWeek'
@@ -28,6 +29,7 @@ import {
   fetchOperational,
   fetchReference,
   managePickup,
+  recordClockEvent,
   manageRosterWeek,
   discardRosterDraft,
   saveRosterDraft,
@@ -61,15 +63,6 @@ export interface Toast {
   kind: 'success' | 'info' | 'warning' | 'error'
 }
 
-export interface ClockState {
-  clockedIn: boolean
-  onBreak: boolean
-  since: number | null
-  breakSince: number | null
-  breakTotal: number
-  locationId: string | null
-}
-
 const pickupTitles = { request: 'Shift pickup requested', approve: 'Shift pickup approved', decline: 'Shift pickup declined' }
 const pickupStatuses = { request: 'pending', approve: 'confirmed', decline: 'open' } as const
 
@@ -97,7 +90,9 @@ interface StoreState {
   announcements: Announcement[]
   toasts: Toast[]
   clock: ClockState
-  clocksByCompany: Record<string, ClockState>
+  timeEntries: TimeEntry[]
+  clockSaving: boolean
+  clockUnavailable: boolean
 
   hydrate: () => Promise<void>
   stopRealtime: () => void
@@ -133,19 +128,12 @@ interface StoreState {
   addRecognition: (toId: string, message: string) => void
   changeRosterWeek: (monday: string, action: RosterAction) => Promise<number | null>
 
-  clockIn: (locationId: string) => void
-  clockOut: () => void
-  toggleBreak: () => void
+  clockIn: (locationId: string) => Promise<boolean>
+  clockOut: () => Promise<boolean>
+  toggleBreak: () => Promise<boolean>
 }
 
-const initialClock: ClockState = {
-  clockedIn: false,
-  onBreak: false,
-  since: null,
-  breakSince: null,
-  breakTotal: 0,
-  locationId: null,
-}
+const initialClock = clockFrom()
 
 export const useStore = create<StoreState>()(
   persist(
@@ -239,7 +227,11 @@ export const useStore = create<StoreState>()(
         try {
           const [ops, audit] = await Promise.all([fetchOperational(companyId), fetchAudit(companyId)])
           if (version !== refreshVersion || companyId !== get().activeCompanyId) return
-          if (ops) set({ ...ops, audit })
+          if (ops) {
+            const reconnect = ops.clockUnavailable !== undefined && ops.clockUnavailable !== get().clockUnavailable
+            set({ ...ops, audit, clock: clockFrom(activeEntry(ops.timeEntries, get().currentUserId)) })
+            if (reconnect) restartRealtime()
+          }
           syncFailed = false
         } catch {
           if (version !== refreshVersion || companyId !== get().activeCompanyId || syncFailed) return
@@ -252,10 +244,70 @@ export const useStore = create<StoreState>()(
         ++refreshVersion
         unsubscribe?.()
         syncFailed = false
-        unsubscribe = isSupabaseEnabled ? subscribeOperational(get().activeCompanyId, refreshOps) : null
+        unsubscribe = isSupabaseEnabled ? subscribeOperational(get().activeCompanyId, refreshOps, get().clockUnavailable) : null
       }
 
+      const punch = async (action: ClockAction, locationId: string | null = null) => {
+        const state = get()
+        if (!state.hydrated || state.clockSaving || state.clockUnavailable) return false
+        const { activeCompanyId: company, currentUserId: employee, backend } = state
+        const current = activeEntry(state.timeEntries, employee)
+        if (action === 'in' ? current || !getReferenceData().locations.some((l) => l.id === locationId) : !current) {
+          state.addToast({ title: 'Check the current clock and location.', kind: 'error' })
+          return false
+        }
+        const version = workspaceVersion
+        set({ clockSaving: true })
+        try {
+          let entry: TimeEntry
+          let activity: AuditEntry
+          if (backend === 'supabase') {
+            const receipt = await recordClockEvent(company, employee, action, locationId, current)
+            if (version !== workspaceVersion) return false
+            entry = receipt.entry
+            activity = receipt.audit
+            ++refreshVersion
+          } else {
+            const at = Date.now()
+            entry = action === 'in'
+              ? { id: uid('time'), employeeId: employee, locationId: locationId!, start: at, end: null, breaks: [], version: 1 }
+              : tickEntry(current!, action, at)
+            const location = getReferenceData().locations.find((l) => l.id === entry.locationId)
+            activity = {
+              id: uid('au'), companyId: company, actorId: employee, action: 'clock.' + action,
+              entity: 'time_entry', entityId: entry.id, createdAt: new Date(at).toISOString(),
+              summary: clockLabels[action] + ' at ' + (location?.name ?? 'previous location'),
+            }
+          }
+          const existing = get().timeEntries.find((e) => e.id === entry.id)
+          if (existing && existing.version > entry.version) return false
+          const timeEntries = [entry, ...get().timeEntries.filter((e) => e.id !== entry.id)]
+          const next = {
+            timeEntries, clock: clockFrom(activeEntry(timeEntries, employee)),
+            audit: [activity, ...get().audit.filter((a) => a.id !== activity.id)].slice(0, 200),
+          }
+          if (backend === 'mock') saveDemoWorkspace({ ...demoSession.workspaces[company], ...next }, true)
+          set(next)
+          get().addToast({ title: clockLabels[action], kind: 'success' })
+          return true
+        } catch (error) {
+          if (version !== workspaceVersion) return false
+          if (backend === 'supabase') await refreshOps()
+          if (version !== workspaceVersion) return false
+          get().addToast({
+            title: (error as { code?: string })?.code === '40001' ? 'Clock changed on another device' : 'Clock update failed',
+            description: backend === 'mock' ? 'Check browser storage and your device time.' : 'Check the latest time entry before retrying.',
+            kind: 'error',
+          })
+          return false
+        } finally {
+          if (version === workspaceVersion) set({ clockSaving: false })
+        }
+      }
+
+      let workspaceVersion = 0
       const demoSeed: DemoWorkspace = {
+        timeEntries: [],
         company: DEMO_COMPANY, reference: DEMO_REFERENCE, shifts: SHIFTS, swaps: SWAP_REQUESTS,
         leaves: LEAVE_REQUESTS, notifications: NOTIFICATIONS, announcements: ANNOUNCEMENTS,
         threads: CHAT_THREADS, recognition: RECOGNITION, audit: [], clock: initialClock,
@@ -265,12 +317,16 @@ export const useStore = create<StoreState>()(
         const { reference, company, ...data } = workspace
         const user = reference.employees.find((e) => e.id === company.ownerEmployeeId) ?? reference.employees[0]
         if (!user) throw new Error('This workspace has no employee roster. Load its seed data, then try again.')
-        const previous = get()
+        ++workspaceVersion
+        const timeEntries = !isSupabaseEnabled && !data.timeEntries?.length
+          ? restoreClock(data.clock, user.id)
+          : data.timeEntries
         setReferenceData(reference)
         setActiveCompany(company.id)
         set({
           ...data, companies, availabilitySaving: false, currentUserId: user.id, activeCompanyId: company.id, hydrated: true, loadError: null,
-          clocksByCompany: { ...previous.clocksByCompany, [previous.activeCompanyId]: previous.clock },
+          timeEntries, clock: clockFrom(activeEntry(timeEntries, user.id)), clockSaving: false,
+          clockUnavailable: data.clockUnavailable ?? get().clockUnavailable,
         })
         restartRealtime()
       }
@@ -288,9 +344,7 @@ export const useStore = create<StoreState>()(
         ])
         if (version !== loadVersion) return false
         if (!reference || !ops) throw new Error('Unable to load workspace')
-        const state = get()
-        const clock = company.id === state.activeCompanyId ? state.clock : state.clocksByCompany[company.id] ?? initialClock
-        applyWorkspace({ reference, company, ...ops, audit, clock }, companies)
+        applyWorkspace({ reference, company, ...ops, audit, clock: initialClock }, companies)
         return true
       }
 
@@ -313,7 +367,9 @@ export const useStore = create<StoreState>()(
         announcements: ANNOUNCEMENTS,
         toasts: [],
         clock: initialClock,
-        clocksByCompany: {},
+        timeEntries: [],
+        clockSaving: false,
+        clockUnavailable: false,
 
         hydrate: async () => {
           const version = ++loadVersion
@@ -357,7 +413,7 @@ export const useStore = create<StoreState>()(
             const companies = [...get().companies.filter((c) => c.id !== company.id), company]
             const workspace = {
               company, reference, shifts, audit: [auditEntry], notifications: [welcome],
-              swaps: [], leaves: [], threads: [], recognition: [], announcements: [], clock: initialClock,
+              timeEntries: [], swaps: [], leaves: [], threads: [], recognition: [], announcements: [], clock: initialClock,
             }
             if (version === loadVersion) {
               applyWorkspace(workspace, companies)
@@ -687,24 +743,9 @@ export const useStore = create<StoreState>()(
           return count
         },
 
-        clockIn: (locationId) => {
-          set({ clock: { ...initialClock, clockedIn: true, since: Date.now(), locationId } })
-          get().addToast({ title: 'Clocked in', description: 'Have a great shift!', kind: 'success' })
-        },
-        clockOut: () => {
-          set({ clock: initialClock })
-          get().addToast({ title: 'Clocked out', description: 'Hours recorded. See you next time.', kind: 'info' })
-        },
-        toggleBreak: () =>
-          set((s) => {
-            const c = s.clock
-            if (!c.clockedIn) return {}
-            if (c.onBreak) {
-              const added = c.breakSince ? Date.now() - c.breakSince : 0
-              return { clock: { ...c, onBreak: false, breakSince: null, breakTotal: c.breakTotal + added } }
-            }
-            return { clock: { ...c, onBreak: true, breakSince: Date.now() } }
-          }),
+        clockIn: (locationId) => punch('in', locationId),
+        clockOut: () => punch('out'),
+        toggleBreak: () => punch(get().clock.onBreak ? 'resume' : 'pause'),
       }
     },
     {
@@ -713,7 +754,7 @@ export const useStore = create<StoreState>()(
       storage: createJSONStorage(() => localStorage),
       migrate: (persisted) => persisted as Partial<StoreState>,
       partialize: (s) => isSupabaseEnabled
-        ? { role: s.role, clock: s.clock, activeCompanyId: s.activeCompanyId, clocksByCompany: s.clocksByCompany }
+        ? { role: s.role, activeCompanyId: s.activeCompanyId }
         : { role: s.role },
     },
   ),
@@ -723,11 +764,11 @@ export const useStore = create<StoreState>()(
 if (!isSupabaseEnabled) {
   useStore.subscribe((state, previous) => {
     if (!state.hydrated || state.backend !== 'mock') return
-    const keys = ['activeCompanyId', 'companies', 'audit', 'clock', 'shifts', 'notifications', 'swaps', 'leaves', 'threads', 'recognition', 'announcements'] as const
+    const keys = ['activeCompanyId', 'companies', 'audit', 'clock', 'timeEntries', 'shifts', 'notifications', 'swaps', 'leaves', 'threads', 'recognition', 'announcements'] as const
     if (previous.hydrated && keys.every((key) => state[key] === previous[key])) return
     const company = state.companies.find((item) => item.id === state.activeCompanyId)
     if (!company) return
-    const { shifts, swaps, leaves, threads, recognition, notifications, announcements, audit, clock } = state
-    saveDemoWorkspace({ company, reference: getReferenceData(), shifts, swaps, leaves, threads, recognition, notifications, announcements, audit, clock })
+    const { shifts, swaps, leaves, threads, recognition, notifications, announcements, audit, clock, timeEntries } = state
+    saveDemoWorkspace({ company, reference: getReferenceData(), shifts, swaps, leaves, threads, recognition, notifications, announcements, audit, clock, timeEntries })
   })
 }

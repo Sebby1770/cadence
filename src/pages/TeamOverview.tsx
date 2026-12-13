@@ -30,6 +30,8 @@ export function TeamOverview({ now, greeting }: { now: Date; greeting: string })
   const cursor = parseISO(date)
   const week = weekDates(cursor)
   const selected = shifts.filter((s) => !location || s.locationId === location)
+  const entries = useStore((s) => s.timeEntries)
+  const active = entries.filter((entry) => entry.end === null && (!location || entry.locationId === location))
   const live = workingNow(selected, now)
   const days = week.map((day) => {
     const items = selected.filter((s) => s.date === day)
@@ -132,9 +134,23 @@ export function TeamOverview({ now, greeting }: { now: Date; greeting: string })
             <strong>{title}</strong><b>{count}</b><ChevronRight size={16} />
           </Link>)}
         </section>
+        {active.length > 0 && <section className="dash-panel dash-team">
+          <div className="dash-section-header">
+            <h2 className="live-title"><i />Clocked in · {active.length}</h2>
+            <Link className="dash-text-link" to="/clock?view=team">Timesheet <ArrowUpRight size={15} /></Link>
+          </div>
+          <ul>{active.slice(0, 5).map((entry) => {
+            const name = getEmployee(entry.employeeId)?.name ?? 'Team member'
+            return <li key={entry.id}>
+              <Avatar name={name} size="sm" />
+              <div><strong>{name}</strong><span>{locationName(entry.locationId)}</span></div>
+              <small>{entry.breaks[entry.breaks.length - 1]?.end === null ? 'On break' : 'Since ' + format(entry.start, 'h:mm a')}</small>
+            </li>
+          })}</ul>
+        </section>}
         <section className="dash-panel dash-team">
           <div className="dash-section-header">
-            <h2 className="live-title"><i />On shift now</h2>
+            <h2>Scheduled now</h2>
             <Link className="dash-text-link" to="/whos-working">View team <ArrowUpRight size={15} /></Link>
           </div>
           {live.length ? <ul>

@@ -1,3 +1,4 @@
+import type { TimeEntry, ClockAction } from '@/lib/timeClock'
 import type { RosterAction, RosterChanges } from '@/lib/rosterWeek'
 import { pickupMessages, type PickupAction, type PickupResult } from '@/lib/pickup'
 import { getSupabase } from '@/lib/supabase'
@@ -165,7 +166,26 @@ const shiftRow = (s: Shift) => ({
   note: s.note ?? null, distance_mi: s.distanceMi ?? null, break_min: s.breakMin ?? 0,
 })
 
+const toTimeEntry = (row: Record<string, any>): TimeEntry => ({
+  id: row.id, employeeId: row.employee_id, locationId: row.location_id, start: row.started_ms,
+  end: row.ended_ms, breaks: row.breaks, version: row.version,
+})
+
+export async function recordClockEvent(company: string, employee: string, action: ClockAction, location: string | null, current?: TimeEntry) {
+  const client = getSupabase()
+  if (!client) throw new Error('Supabase is not configured')
+  const { data, error } = await client.rpc('record_clock_event', {
+    p_company: company, p_employee: employee, p_action: action, p_location: location,
+    p_entry: current?.id ?? null, p_version: current?.version ?? null,
+  })
+  if (error) throw error
+  if (!data?.entry || !data.audit) throw new Error('Missing clock receipt')
+  return { entry: toTimeEntry(data.entry), audit: toAudit(data.audit) }
+}
+
 export interface OperationalData {
+  clockUnavailable?: boolean
+  timeEntries: TimeEntry[]
   shifts: Shift[]
   swaps: SwapRequest[]
   leaves: LeaveRequest[]
@@ -218,11 +238,16 @@ export async function fetchReference(companyId: string): Promise<ReferenceData |
 export async function fetchOperational(companyId: string): Promise<OperationalData | null> {
   const supabase = getSupabase()
   if (!supabase) return null
-  const [shifts, swaps, leaves, notifications, announcements, threads, messages, recognition] = await Promise.all([
+  const [shifts, swaps, leaves, notifications, announcements, threads, messages, recognition, entries] = await Promise.all([
     readRows('shifts', companyId), readRows('swap_requests', companyId, 'created_at', false),
     readRows('leave_requests', companyId, 'created_at', false), readRows('notifications', companyId, 'created_at', false),
     readRows('announcements', companyId, 'created_at', false), readRows('chat_threads', companyId),
     readRows('chat_messages', companyId, 'created_at'), readRows('recognition', companyId, 'created_at', false),
+    // Keep scheduling available during a rolling upgrade. Never mask other read errors.
+    readRows('time_entries', companyId, 'started_ms', false).catch((error) => {
+      if (error?.code === 'PGRST205' || error?.code === '42P01') return null
+      throw error
+    }),
   ])
 
   const msgsByThread = new Map<string, any[]>()
@@ -232,6 +257,8 @@ export async function fetchOperational(companyId: string): Promise<OperationalDa
   }
 
   return {
+    clockUnavailable: entries === null,
+    timeEntries: entries?.map(toTimeEntry) ?? [],
     shifts: shifts.map(toShift),
     swaps: swaps.map(toSwap),
     leaves: leaves.map(toLeave),
@@ -477,7 +504,7 @@ export const remote = {
 }
 
 /** Subscribe to the active roster, with a visible-tab fallback while the channel is down. */
-export function subscribeOperational(companyId: string, onChange: () => void) {
+export function subscribeOperational(companyId: string, onChange: () => void, clockUnavailable = false) {
   const sb = getSupabase()
   if (!sb) return () => {}
 
@@ -530,6 +557,7 @@ export function subscribeOperational(companyId: string, onChange: () => void) {
 
   const filter = `company_id=eq.${companyId}`
   const tables = ['shifts', 'swap_requests', 'leave_requests', 'notifications', 'chat_messages', 'recognition', 'audit_log']
+  if (!clockUnavailable) tables.push('time_entries')
   const channel = sb.channel(`cadence-ops-${companyId}`)
   for (const table of tables) {
     channel.on('postgres_changes' as any, { event: '*', schema: 'public', table, filter }, requestRefresh)

@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react'
 import { motion } from 'framer-motion'
 import {
   Move, UserCheck, Store, Undo2, Send, Repeat2, Plane, Sparkles, UserPlus,
-  History, Copy, Check, ShieldCheck, type LucideIcon,
+  Timer, Coffee, History, Copy, Check, ShieldCheck, type LucideIcon,
 } from 'lucide-react'
 import { useStore } from '@/store/useStore'
 import { getEmployee } from '@/data/selectors'
@@ -12,6 +12,10 @@ import { Avatar, Card, EmptyState, Segmented } from '@/components/ui'
 import { PageHeader, PageShell } from '@/components/layout/PageHeader'
 
 const META: Record<string, { icon: LucideIcon; tint: string }> = {
+  'clock.in': { icon: Timer, tint: 'bg-success/12 text-success' },
+  'clock.out': { icon: Timer, tint: 'bg-primary/12 text-primary' },
+  'clock.pause': { icon: Coffee, tint: 'bg-warning/15 text-warning' },
+  'clock.resume': { icon: Coffee, tint: 'bg-success/12 text-success' },
   'shift.draft': { icon: Copy, tint: 'bg-accent text-accent-foreground' },
   'shift.discard': { icon: Undo2, tint: 'bg-warning/15 text-warning' },
   'shift.move': { icon: Move, tint: 'bg-primary/12 text-primary' },
@@ -27,7 +31,7 @@ const META: Record<string, { icon: LucideIcon; tint: string }> = {
   'member.join': { icon: UserPlus, tint: 'bg-success/12 text-success' },
 }
 
-type Filter = 'all' | 'shift' | 'swap' | 'leave' | 'workspace'
+type Filter = 'all' | 'shift' | 'swap' | 'leave' | 'clock' | 'workspace'
 
 export default function Activity() {
   const audit = useStore((s) => s.audit)
@@ -55,7 +59,7 @@ export default function Activity() {
     <PageShell>
       <PageHeader
         title="Activity log"
-        subtitle={company ? `Every schedule change across ${company.name}` : 'Audit trail of schedule changes'}
+        subtitle={company ? `Schedule changes and clock activity at ${company.name}` : 'Audit trail of schedule changes'}
         actions={
           <Segmented
             options={[
@@ -63,6 +67,7 @@ export default function Activity() {
               { value: 'shift', label: 'Shifts' },
               { value: 'swap', label: 'Swaps' },
               { value: 'leave', label: 'Leave' },
+              { value: 'clock', label: 'Clock' },
               { value: 'workspace', label: 'Workspace' },
             ]}
             value={filter}

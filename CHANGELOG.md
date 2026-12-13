@@ -9,6 +9,10 @@ that records every schedule change, swap, leave decision, and workspace event.
 
 ## Unreleased
 
+- Replaced sample time history with saved shifts, individual breaks, a weekly comparison against scheduled hours and filtered CSV downloads.
+- Added a running clock across pages, a dashboard list of clocked-in staff, and a clock filter in Activity. Removed simulated GPS, photo and QR verification controls.
+- Added a Supabase migration for server-timed clock events, version checks and activity records. See the [connected demo upgrade notes](README.md#connected-demo-with-supabase).
+
 - Added the manager dashboard with weekly coverage by location, labour estimates, shift details, and a request queue.
 - Added shift creation, editing, removal, assignment suggestions, and a full-week publication review. PostgreSQL rejects conflicting bookings and stale draft updates and records roster changes in the activity log.
 - Excluded unpublished drafts and pending pickups from employee schedules, coverage, and assigned hours.

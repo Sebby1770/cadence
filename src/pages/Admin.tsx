@@ -18,7 +18,7 @@ export default function Admin() {
   const [tab, setTab] = useState<Tab>('users')
   const [edit, setEdit] = useState<Employee | null>(null)
   const [rates, setRates] = useState<Record<string, number>>(() => Object.fromEntries(POSITIONS.map((p) => [p.id, p.rate])))
-  const [settings, setSettings] = useState({ overtime: 38, rest: 10, gps: true, autoSwap: true })
+  const [settings, setSettings] = useState({ overtime: 38, rest: 10, autoSwap: true })
 
   const audit = useStore((s) => s.audit)
   const week = weekDates(useNow(60_000))
@@ -150,7 +150,6 @@ export default function Admin() {
             <h3 className="mb-4 inline-flex items-center gap-2 font-semibold"><Settings className="h-4 w-4" /> Scheduling rules</h3>
             <NumberRow label="Overtime threshold (hrs/week)" value={settings.overtime} onChange={(v) => setSettings((s) => ({ ...s, overtime: v }))} />
             <NumberRow label="Minimum rest between shifts (hrs)" value={settings.rest} onChange={(v) => setSettings((s) => ({ ...s, rest: v }))} />
-            <ToggleRow label="Require GPS at clock-in" on={settings.gps} onClick={() => setSettings((s) => ({ ...s, gps: !s.gps }))} />
             <ToggleRow label="Auto-approve swaps within rules" on={settings.autoSwap} onClick={() => setSettings((s) => ({ ...s, autoSwap: !s.autoSwap }))} />
             <Button className="mt-4 w-full" onClick={() => addToast({ title: 'Settings saved', kind: 'success' })}>Save settings</Button>
           </Card>

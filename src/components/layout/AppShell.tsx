@@ -2,6 +2,7 @@ import { Suspense, useEffect, useState } from 'react'
 import { Navigate, Outlet, useLocation } from 'react-router-dom'
 import { PageBoundary } from './PageBoundary'
 import { Sidebar, WorkspaceNavigation } from './Sidebar'
+import { RunningClock } from './RunningClock'
 import { Topbar } from './Topbar'
 import { BottomNav } from './BottomNav'
 import { CommandPalette } from './CommandPalette'
@@ -67,6 +68,7 @@ export function AppShell() {
           onOpenCommand={() => setCmdOpen(true)} onOpenMenu={() => setMenuOpen(true)}
           sidebarOpen={sidebarOpen} onToggleSidebar={() => setSidebarOpen((open) => !open)}
         />
+        {pathname !== '/clock' && <RunningClock />}
         <main id="main-content" tabIndex={-1} className="min-w-0 px-4 pb-28 pt-6 outline-none sm:px-6 lg:px-8 lg:pb-12 lg:pt-8 xl:px-10">
           <PageBoundary key={activeCompanyId + pathname}>
             <Suspense fallback={<PageFallback />}>

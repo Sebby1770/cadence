@@ -242,7 +242,7 @@ export default function Dashboard() {
           <button aria-pressed={!personal} onClick={() => setParams({})}><Users size={17} />Team overview</button>
           <button aria-pressed={personal} onClick={() => setParams({ view: 'personal' })}><CalendarDays size={17} />My week</button>
         </div>
-        {!personal && <Link className="dash-text-link" to="/clock"><Timer size={18} />{clock.onBreak ? 'On break' : clock.clockedIn ? 'Clocked in' : 'Time clock'}</Link>}
+        {!personal && <Link className="dash-text-link" to="/clock" aria-label="Time clock"><Timer size={20} /><span>{clock.onBreak ? 'On break' : clock.clockedIn ? 'Clocked in' : 'Time clock'}</span></Link>}
       </div>}
       {!personal ? <TeamOverview now={now} greeting={me?.firstName ? greeting + ', ' + me.firstName : greeting} /> : <>
       <header className="dash-greeting">

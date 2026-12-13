@@ -1,6 +1,6 @@
 import type { OperationalData } from '@/data/remote'
 import type { AuditEntry, Company, ReferenceData } from '@/data/types'
-import type { ClockState } from './useStore'
+import type { ClockState } from '@/lib/timeClock'
 
 export interface DemoWorkspace extends OperationalData {
   company: Company

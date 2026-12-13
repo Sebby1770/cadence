@@ -1,13 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { subscribeOperational } from './remote'
+import { fetchOperational, subscribeOperational } from './remote'
 
 const channel = vi.hoisted(() => ({
   on: vi.fn(),
   subscribe: vi.fn<(callback: (status: string) => void) => void>(),
 }))
+const from = vi.hoisted(() => vi.fn())
 const removeChannel = vi.hoisted(() => vi.fn())
 vi.mock('@/lib/supabase', () => ({
-  getSupabase: () => ({ channel: () => channel, removeChannel }),
+  getSupabase: () => ({ channel: () => channel, removeChannel, from }),
 }))
 
 describe('operational sync', () => {
@@ -31,6 +32,20 @@ describe('operational sync', () => {
     stop?.()
     vi.unstubAllGlobals()
     vi.useRealTimers()
+  })
+
+  it('keeps rosters readable on the previous schema but surfaces other clock read failures', async () => {
+    let code = 'PGRST205'
+    from.mockImplementation((table) => ({
+      select: vi.fn().mockReturnThis(), eq: vi.fn().mockReturnThis(), order: vi.fn().mockReturnThis(),
+      range: async () => ({ data: [], count: 0, error: table === 'time_entries' ? { code } : null }),
+    }))
+    const ops = await fetchOperational('test')
+    expect(ops).toMatchObject({ clockUnavailable: true, timeEntries: [], shifts: [] })
+    stop = subscribeOperational('test', vi.fn(), ops?.clockUnavailable)
+    expect(channel.on.mock.calls.map((call) => call[1].table)).not.toContain('time_entries')
+    code = '42501'
+    await expect(fetchOperational('test')).rejects.toMatchObject({ code })
   })
 
   it('polls a stalled handshake and a failed channel, then switches back to events after reconnect', async () => {
