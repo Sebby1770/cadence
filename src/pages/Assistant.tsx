@@ -15,6 +15,7 @@ import {
   positionName,
   shiftPay,
   weeklyHours,
+  workingNow,
 } from '@/data/selectors'
 import { cn, currency, formatHours, minutesToLabel } from '@/lib/utils'
 import { iso, weekDates } from '@/lib/dates'
@@ -182,13 +183,8 @@ function buildEngine(shifts: Shift[], now: Date, me: Employee) {
 
     // Who's working now
     if (q.includes('who') && (q.includes('now') || q.includes('working') || q.includes('on shift'))) {
-      const todayIso = iso(now)
-      const nowMin = now.getHours() * 60 + now.getMinutes()
-      const active = shifts
-        .filter((s) => s.date === todayIso && s.employeeId && nowMin >= s.start && nowMin < s.end)
-        .map((s) => getEmployee(s.employeeId!)!)
-        .filter(Boolean)
-      if (!active.length) return { text: 'Nobody is clocked in right now.' }
+      const active = workingNow(shifts, now).map(({ employee }) => employee)
+      if (!active.length) return { text: 'Nobody is scheduled right now.' }
       return { text: `There ${active.length === 1 ? 'is' : 'are'} ${active.length} teammate${active.length === 1 ? '' : 's'} on shift right now:`, employees: active.slice(0, 6) }
     }
 

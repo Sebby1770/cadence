@@ -12,6 +12,8 @@ import { Avatar, Card, EmptyState, Segmented } from '@/components/ui'
 import { PageHeader, PageShell } from '@/components/layout/PageHeader'
 
 const META: Record<string, { icon: LucideIcon; tint: string }> = {
+  'shift.draft': { icon: Copy, tint: 'bg-accent text-accent-foreground' },
+  'shift.discard': { icon: Undo2, tint: 'bg-warning/15 text-warning' },
   'shift.move': { icon: Move, tint: 'bg-primary/12 text-primary' },
   'shift.assign': { icon: UserCheck, tint: 'bg-primary/12 text-primary' },
   'shift.pickup': { icon: Store, tint: 'bg-warning/15 text-warning' },

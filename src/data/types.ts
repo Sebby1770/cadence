@@ -78,7 +78,10 @@ export interface Employee {
 }
 
 export interface Shift {
+  updatedAt?: string
   id: string
+  /** Previous-week source retained across edits so copying can be retried. */
+  copyKey?: string
   /** ISO date (YYYY-MM-DD). */
   date: string
   /** Minutes since midnight. */

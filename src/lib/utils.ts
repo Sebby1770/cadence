@@ -97,7 +97,9 @@ export function avatarUrl(seed: number | string) {
 /** Format hours as e.g. "38h 30m" or "38.5h". */
 export function formatHours(hours: number, compactStyle = false) {
   if (compactStyle) return `${hours % 1 === 0 ? hours : hours.toFixed(1)}h`
-  const h = Math.floor(hours)
-  const m = Math.round((hours - h) * 60)
+  const minutes = Math.round(hours * 60)
+  const h = Math.floor(minutes / 60)
+  const m = minutes % 60
+  if (!h && m) return `${m}m`
   return m === 0 ? `${h}h` : `${h}h ${m}m`
 }

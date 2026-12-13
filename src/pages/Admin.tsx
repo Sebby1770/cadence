@@ -1,22 +1,16 @@
 import { useState } from 'react'
 import { Users, Building2, Boxes, DollarSign, Settings, Shield, Plus, Pencil, MapPin, ScrollText } from 'lucide-react'
+import { weekDates } from '@/lib/dates'
+import { useNow } from '@/hooks/useNow'
 import { useStore } from '@/store/useStore'
 import { DEPARTMENTS, EMPLOYEES, LOCATIONS, POSITIONS } from '@/data/mock'
 import type { Employee, Role } from '@/data/types'
-import { departmentName, laborCost, locationName, positionName } from '@/data/selectors'
+import { departmentName, isScheduled, laborCost, locationName, positionName } from '@/data/selectors'
 import { cn, currency, relativeTime } from '@/lib/utils'
 import { Avatar, Badge, Button, Card, DeptDot, Modal, Segmented } from '@/components/ui'
 import { PageHeader, PageShell } from '@/components/layout/PageHeader'
 
 type Tab = 'users' | 'places' | 'structure' | 'rates' | 'settings'
-
-const AUDIT = [
-  { who: 'e1', what: 'published the roster for next week', h: 2 },
-  { who: 'e2', what: 'approved a swap between Aisha and Emma', h: 6 },
-  { who: 'e3', what: 'updated pay rate for Bartender to $21.00', h: 26 },
-  { who: 'e1', what: 'created 4 open shifts at Marina Café', h: 30 },
-  { who: 'e2', what: 'approved annual leave for Olivia Grant', h: 52 },
-]
 
 export default function Admin() {
   const addToast = useStore((s) => s.addToast)
@@ -26,7 +20,9 @@ export default function Admin() {
   const [rates, setRates] = useState<Record<string, number>>(() => Object.fromEntries(POSITIONS.map((p) => [p.id, p.rate])))
   const [settings, setSettings] = useState({ overtime: 38, rest: 10, gps: true, autoSwap: true })
 
-  const weekCost = laborCost(shifts.filter((s) => s.employeeId).slice(0, 200))
+  const audit = useStore((s) => s.audit)
+  const week = weekDates(useNow(60_000))
+  const weekCost = laborCost(shifts.filter((s) => isScheduled(s) && week.includes(s.date)))
 
   return (
     <PageShell>
@@ -162,13 +158,14 @@ export default function Admin() {
           <Card className="p-5">
             <h3 className="mb-3 inline-flex items-center gap-2 font-semibold"><ScrollText className="h-4 w-4" /> Audit log</h3>
             <div className="space-y-2.5">
-              {AUDIT.map((a, i) => {
-                const who = EMPLOYEES.find((e) => e.id === a.who)
+              {!audit.length && <p className="text-sm text-muted-foreground">No workspace activity yet.</p>}
+              {audit.slice(0, 5).map((a) => {
+                const who = EMPLOYEES.find((e) => e.id === a.actorId)
                 return (
-                  <div key={i} className="flex items-start gap-2.5 text-sm">
+                  <div key={a.id} className="flex items-start gap-2.5 text-sm">
                     {who && <Avatar src={who.avatar} name={who.name} size="xs" />}
-                    <p className="flex-1 text-muted-foreground"><strong className="text-foreground">{who?.firstName}</strong> {a.what}</p>
-                    <span className="shrink-0 text-[11px] text-muted-foreground/70">{relativeTime(new Date(Date.now() - a.h * 3600_000))}</span>
+                    <p className="flex-1 text-muted-foreground"><strong className="text-foreground">{who?.firstName}</strong> {a.summary}</p>
+                    <span className="shrink-0 text-xs text-muted-foreground">{relativeTime(a.createdAt)}</span>
                   </div>
                 )
               })}
@@ -184,8 +181,8 @@ export default function Admin() {
 
 function Summary({ label, value }: { label: string; value: string }) {
   return (
-    <Card className="p-4">
-      <p className="text-2xl font-bold tabular">{value}</p>
+    <Card className="min-w-0 p-3 sm:p-4">
+      <p className="text-xl font-bold tabular sm:text-2xl">{value}</p>
       <p className="text-xs text-muted-foreground">{label}</p>
     </Card>
   )

@@ -535,12 +535,16 @@ export const refPosition = (id: string) => _posById.get(id)
 export const refDepartment = (id: string) => _deptById.get(id)
 export const refLocation = (id: string) => _locById.get(id)
 
+export function getReferenceData(): ReferenceData {
+  return { employees: EMPLOYEES, positions: POSITIONS, departments: DEPARTMENTS, locations: LOCATIONS, badges: BADGES }
+}
+
 export function setReferenceData(d: ReferenceData) {
   EMPLOYEES = d.employees
   POSITIONS = d.positions
   DEPARTMENTS = d.departments
   LOCATIONS = d.locations
-  BADGES = d.badges.length ? d.badges : BADGES
+  BADGES = d.badges
   rebuildRefIndex()
 }
 
@@ -550,7 +554,7 @@ export const DEMO_COMPANY: Company = {
   name: 'Cadence Coffee Co.',
   slug: 'demo',
   joinCode: 'DEMO24',
-  accent: '245 68% 60%',
+  accent: '158 41% 30%',
   ownerEmployeeId: 'e1',
   createdAt: isoDate(RANGE_START),
 }

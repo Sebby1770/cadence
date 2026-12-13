@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react'
+import { useSearchParams } from 'react-router-dom'
 import { motion } from 'framer-motion'
 import { Plane, Stethoscope, User, GraduationCap, MoreHorizontal, Check, X, CalendarPlus } from 'lucide-react'
 import { useStore } from '@/store/useStore'
@@ -39,7 +40,10 @@ export default function Leave() {
   const approveLeave = useStore((s) => s.approveLeave)
   const declineLeave = useStore((s) => s.declineLeave)
 
-  const [tab, setTab] = useState<Tab>('mine')
+  const [params, setParams] = useSearchParams()
+  const requestedTab = params.get('tab')
+  const tab: Tab = requestedTab === 'new' || (requestedTab === 'team' && role !== 'employee') ? requestedTab : 'mine'
+  const setTab = (value: Tab) => setParams(value === 'mine' ? {} : { tab: value })
 
   const mine = leaves.filter((l) => l.employeeId === currentUserId)
   const team = leaves.filter((l) => l.employeeId !== currentUserId)

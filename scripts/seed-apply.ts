@@ -24,11 +24,7 @@ async function push(table: string, rows: Record<string, unknown>[]) {
   for (let i = 0; i < rows.length; i += 400) {
     const chunk = rows.slice(i, i + 400)
     const { error } = await sb.from(table).upsert(chunk, { onConflict: 'id' })
-    if (error) {
-      console.error(`✗ ${table} [${i}]:`, error.message)
-      process.exitCode = 1
-      return
-    }
+    if (error) throw new Error(`Could not seed ${table} at row ${i}: ${error.message}`)
   }
   console.log(`✓ ${table}: ${rows.length}`)
 }
@@ -59,4 +55,7 @@ async function main() {
   console.log('Seed complete.')
 }
 
-main()
+main().catch((error) => {
+  console.error(error instanceof Error ? error.message : error)
+  process.exitCode = 1
+})

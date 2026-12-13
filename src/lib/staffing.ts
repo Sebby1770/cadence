@@ -12,16 +12,20 @@ export function weeklyHours(shifts: Shift[], employeeId: string, weekDates: stri
     .reduce((acc, s) => acc + shiftHours(s), 0)
 }
 
-/**
- * True when two assigned shifts belong to the same person on the same date
- * and their time ranges overlap. End is exclusive, so adjacent shifts do not overlap.
- */
+// Work in calendar minutes, independent of the machine's time zone. An
+// overnight shift has an end minute beyond 1,440 on its starting date.
+function dayStartMinutes(shift: Shift): number {
+  return Date.parse(shift.date) / 60_000
+}
+
+export function overlapMinutes(a: Shift, b: Shift): number {
+  const dayA = dayStartMinutes(a)
+  const dayB = dayStartMinutes(b)
+  return Math.max(0, Math.min(dayA + a.end, dayB + b.end) - Math.max(dayA + a.start, dayB + b.start))
+}
+
 export function shiftsOverlap(a: Shift, b: Shift): boolean {
-  if (!a.employeeId || !b.employeeId) return false
-  if (a.employeeId !== b.employeeId) return false
-  if (a.date !== b.date) return false
-  if (a.id && b.id && a.id === b.id) return false
-  return a.start < b.end && b.start < a.end
+  return !!a.employeeId && a.employeeId === b.employeeId && a.id !== b.id && overlapMinutes(a, b) > 0
 }
 
 export interface DoubleBook {
@@ -32,30 +36,26 @@ export interface DoubleBook {
 
 /** Overlapping assigned shift pairs. Each pair is reported once (stable id order). */
 export function findDoubleBooks(shifts: Shift[]): DoubleBook[] {
-  const byKey = new Map<string, Shift[]>()
-  for (const s of shifts) {
-    if (!s.employeeId) continue
-    const key = `${s.employeeId}|${s.date}`
-    const list = byKey.get(key)
-    if (list) list.push(s)
-    else byKey.set(key, [s])
+  const byEmployee = new Map<string, Shift[]>()
+  for (const shift of shifts) {
+    if (!shift.employeeId) continue
+    const list = byEmployee.get(shift.employeeId)
+    if (list) list.push(shift)
+    else byEmployee.set(shift.employeeId, [shift])
   }
 
   const pairs: DoubleBook[] = []
-  for (const list of byKey.values()) {
-    if (list.length < 2) continue
-    for (let i = 0; i < list.length; i++) {
+  for (const list of byEmployee.values()) {
+    list.sort((a, b) => a.date.localeCompare(b.date) || a.start - b.start)
+    for (const [i, a] of list.entries()) {
+      const end = dayStartMinutes(a) + a.end
       for (let j = i + 1; j < list.length; j++) {
-        const a = list[i]
         const b = list[j]
-        if (!shiftsOverlap(a, b)) continue
-        const left = a.id <= b.id ? a : b
-        const right = a.id <= b.id ? b : a
-        pairs.push({
-          a: left,
-          b: right,
-          overlapMin: Math.min(a.end, b.end) - Math.max(a.start, b.start),
-        })
+        if (dayStartMinutes(b) + b.start >= end) break
+        const overlapMin = overlapMinutes(a, b)
+        if (a.id === b.id || overlapMin === 0) continue
+        const [left, right] = a.id <= b.id ? [a, b] : [b, a]
+        pairs.push({ a: left, b: right, overlapMin })
       }
     }
   }

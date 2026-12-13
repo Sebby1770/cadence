@@ -1,174 +1,214 @@
-import { useMemo, useState } from 'react'
-import { Plane, Save, X, Plus, Clock3, MapPin } from 'lucide-react'
+import { useState } from 'react'
+import { CalendarMinus, Check, Clock3, Loader2, MapPin, Plane, Plus, X } from 'lucide-react'
 import { useStore } from '@/store/useStore'
+import type { Availability as Preferences } from '@/data/types'
 import { LOCATIONS } from '@/data/mock'
-import { getEmployee, locationShort } from '@/data/selectors'
-import { cn, minutesToLabel, formatHours } from '@/lib/utils'
-import { Button, Card, Ring } from '@/components/ui'
+import { getEmployee } from '@/data/selectors'
+import { availabilityIssue, validDayOff } from '@/lib/availability'
+import { iso } from '@/lib/dates'
+import { cn, formatHours, minutesToLabel } from '@/lib/utils'
+import { Button, Card } from '@/components/ui'
 import { PageHeader, PageShell } from '@/components/layout/PageHeader'
 
-const DAY_ORDER = [1, 2, 3, 4, 5, 6, 0]
-const DAY_NAME: Record<number, string> = { 0: 'Sunday', 1: 'Monday', 2: 'Tuesday', 3: 'Wednesday', 4: 'Thursday', 5: 'Friday', 6: 'Saturday' }
-const MIN = 360
-const MAX = 1440
-
-type Windows = Record<number, [number, number] | null>
+const days = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
+const dayOrder = [1, 2, 3, 4, 5, 6, 0]
+const halfHours = Array.from({ length: 49 }, (_, index) => index * 30)
+const hourLabels = { min: 'Minimum', preferred: 'Preferred', max: 'Maximum' } as const
+const inputClass = 'h-11 min-w-0 rounded-lg border border-input bg-card px-2 text-[0.9375rem] font-medium tabular text-foreground focus-ring'
 
 export default function Availability() {
-  const me = getEmployee(useStore((s) => s.currentUserId))!
-  const addToast = useStore((s) => s.addToast)
+  const saved = useStore((s) => getEmployee(s.currentUserId)!.availability)
+  const saveAvailability = useStore((s) => s.saveAvailability)
+  const saving = useStore((s) => s.availabilitySaving)
+  const [draft, setDraft] = useState<Preferences | null>(null)
+  const [error, setError] = useState('')
+  const [date, setDate] = useState('')
+  const current = draft ?? saved
+  const { windows, vacationMode, unavailableDates, preferredLocationIds } = current
+  const dirty = draft !== null && JSON.stringify(draft) !== JSON.stringify(saved)
+  const issue = availabilityIssue(current, LOCATIONS, saved)
+  const today = iso(new Date())
+  const dateError = date && !validDayOff(date, today) ? 'Choose today or a future date.'
+    : unavailableDates.includes(date) ? 'This date is already on the list.' : ''
+  const weeklyMinutes = Object.values(windows).reduce((sum, range) => sum + (range ? range[1] - range[0] : 0), 0)
 
-  const [windows, setWindows] = useState<Windows>(() => ({ ...me.availability.windows }))
-  const [preferred, setPreferred] = useState(me.availability.preferred)
-  const [minH, setMinH] = useState(me.availability.min)
-  const [maxH, setMaxH] = useState(me.availability.max)
-  const [prefLocs, setPrefLocs] = useState<string[]>(me.availability.preferredLocationIds)
-  const [vacation, setVacation] = useState(me.availability.vacationMode)
-  const [unavailable, setUnavailable] = useState<string[]>(me.availability.unavailableDates)
-  const [newDate, setNewDate] = useState('')
+  const change = (patch: Partial<Preferences>) => {
+    setDraft({ ...current, ...patch })
+    setError('')
+  }
 
-  const weeklyHours = useMemo(
-    () => Object.values(windows).reduce((acc, w) => acc + (w ? (w[1] - w[0]) / 60 : 0), 0),
-    [windows],
-  )
+  const changeWindow = (day: number, value: [number, number] | null) => {
+    change({ windows: { ...windows, [day]: value } })
+  }
 
-  const toggleDay = (d: number) =>
-    setWindows((w) => ({ ...w, [d]: w[d] ? null : [540, 1020] }))
-  const setStart = (d: number, v: number) =>
-    setWindows((w) => ({ ...w, [d]: w[d] ? [Math.min(v, w[d]![1] - 60), w[d]![1]] : w[d] }))
-  const setEnd = (d: number, v: number) =>
-    setWindows((w) => ({ ...w, [d]: w[d] ? [w[d]![0], Math.max(v, w[d]![0] + 60)] : w[d] }))
-
-  const toggleLoc = (id: string) =>
-    setPrefLocs((cur) => (cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id]))
+  const save = async () => {
+    setError('')
+    const problem = await saveAvailability(current)
+    if (problem) setError(problem)
+    else setDraft(null)
+  }
 
   return (
-    <PageShell>
+    <PageShell className="text-[0.9375rem]">
       <PageHeader
         title="Availability"
-        subtitle="Tell us when you can work — it repeats every week."
-        actions={<Button onClick={() => addToast({ title: 'Availability saved', description: 'Your manager will see your updated preferences.', kind: 'success' })}><Save className="h-4 w-4" /> Save</Button>}
+        subtitle="Set your usual working hours and make exceptions for specific dates."
+        actions={
+          <>
+            {dirty && (
+              <Button variant="ghost" className="text-[0.9375rem]" disabled={saving}
+                onClick={() => { setDraft(null); setDate(''); setError('') }}>
+                Discard
+              </Button>
+            )}
+            <Button disabled={saving || !dirty || !!issue} onClick={save} className="text-[0.9375rem]">
+              {saving && <Loader2 className="h-4 w-4 animate-spin" />}
+              {saving ? 'Saving…' : 'Save changes'}
+            </Button>
+          </>
+        }
       />
-
-      <div className="grid gap-4 lg:grid-cols-3">
-        <div className="space-y-4 lg:col-span-2">
-          {/* Vacation banner */}
-          <Card className={cn('flex items-center gap-4 p-4', vacation && 'ring-2 ring-warning/40')}>
-            <div className={cn('flex h-11 w-11 items-center justify-center rounded-xl', vacation ? 'bg-warning/15 text-warning' : 'bg-secondary text-muted-foreground')}>
-              <Plane className="h-5 w-5" />
-            </div>
+      {(error || issue) && (
+        <p role="alert" className="rounded-xl border border-danger/50 bg-danger/5 px-4 py-3 font-medium">
+          {error || issue}
+        </p>
+      )}
+      <fieldset disabled={saving} className="grid min-w-0 items-start gap-5 xl:grid-cols-[minmax(0,1.7fr)_minmax(340px,1fr)]" aria-busy={saving}>
+        <legend className="sr-only">Working hours and preferences</legend>
+        <Card className="min-w-0 overflow-hidden">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border p-5">
+            <h2 className="text-lg font-semibold tracking-tight">Weekly availability</h2>
+            <span className="inline-flex items-center gap-2 font-medium text-primary">
+              <Clock3 className="h-4 w-4" /> {formatHours(weeklyMinutes / 60)} total
+            </span>
+          </div>
+          <div className="divide-y divide-border px-4 sm:px-5">
+            {dayOrder.map((day) => {
+              const range = windows[day]
+              return (
+                <div key={day} className="flex min-h-[74px] flex-wrap items-center justify-between gap-x-4 gap-y-3 py-3">
+                  <div className="flex items-center gap-3 font-medium">
+                    <Toggle label={days[day]} on={!!range} onClick={() => changeWindow(day, range ? null : [540, 1020])} />
+                    {days[day]}
+                  </div>
+                  {range ? (
+                    <div className="grid w-full min-w-0 grid-cols-[1fr_auto_1fr] items-center gap-2 sm:w-[17.8125rem]">
+                      <TimeSelect label={days[day] + ' start time'} value={range[0]} min={0} max={1380}
+                        onChange={(start) => changeWindow(day, [start, Math.max(start + 60, range[1])])} />
+                      <span className="text-muted-foreground">to</span>
+                      <TimeSelect label={days[day] + ' end time'} value={range[1]} min={range[0] + 60} max={1440}
+                        onChange={(end) => changeWindow(day, [range[0], end])} />
+                    </div>
+                  ) : <span className="text-muted-foreground sm:w-[17.8125rem]">Unavailable</span>}
+                </div>
+              )
+            })}
+          </div>
+          <div className="flex items-center gap-4 border-t border-border bg-secondary/40 p-5">
+            <Plane className="h-5 w-5 shrink-0 text-primary" />
             <div className="flex-1">
-              <p className="font-semibold">Vacation mode</p>
-              <p className="text-sm text-muted-foreground">{vacation ? 'You won’t be scheduled or offered shifts.' : 'Turn on to pause all scheduling.'}</p>
+              <h2 className="font-semibold">Vacation mode</h2>
+              <p className="mt-1 text-muted-foreground">Mark yourself away and keep your weekly hours for when you return.</p>
             </div>
-            <Toggle on={vacation} onClick={() => setVacation((v) => !v)} />
+            <Toggle label="Vacation mode" on={vacationMode} onClick={() => change({ vacationMode: !vacationMode })} />
+          </div>
+        </Card>
+
+        <div className="grid min-w-0 gap-5">
+          <Card className="p-4 sm:p-5">
+            <h2 className="mb-4 text-lg font-semibold tracking-tight">Hours per week</h2>
+            <div className="grid grid-cols-[repeat(auto-fit,minmax(5rem,1fr))] gap-2">
+              {(['min', 'preferred', 'max'] as const).map((field) => (
+                <label key={field} className="flex min-w-0 flex-col gap-2 font-medium">
+                  {hourLabels[field]}
+                  <input type="number" min={0} max={168} step="any" inputMode="decimal"
+                    className={cn(inputClass, 'w-full text-base')}
+                    value={Number.isFinite(current[field]) ? current[field] : ''}
+                    onChange={(event) => change({ [field]: event.currentTarget.valueAsNumber })} />
+                </label>
+              ))}
+            </div>
           </Card>
 
-          {/* Weekly windows */}
-          <Card className="p-5">
-            <h3 className="mb-4 text-[15px] font-semibold">Weekly availability</h3>
-            <div className="space-y-2.5">
-              {DAY_ORDER.map((d) => {
-                const w = windows[d]
+          <Card className="p-4 sm:p-5">
+            <h2 className="mb-4 flex items-center gap-2 text-lg font-semibold tracking-tight">
+              <MapPin className="h-5 w-5 text-primary" /> Preferred locations
+            </h2>
+            <div className="flex flex-wrap gap-2">
+              {LOCATIONS.map(({ id, name }) => {
+                const selected = preferredLocationIds.includes(id)
                 return (
-                  <div key={d} className="flex flex-col gap-2 rounded-xl border border-border p-3 sm:flex-row sm:items-center">
-                    <div className="flex w-32 items-center gap-2">
-                      <Toggle on={!!w} onClick={() => toggleDay(d)} small />
-                      <span className={cn('text-sm font-medium', !w && 'text-muted-foreground')}>{DAY_NAME[d]}</span>
-                    </div>
-                    {w ? (
-                      <div className="flex flex-1 items-center gap-3">
-                        <span className="w-16 text-right text-xs tabular text-muted-foreground">{minutesToLabel(w[0])}</span>
-                        <div className="relative flex-1">
-                          <div className="h-2 rounded-full bg-secondary" />
-                          <div className="absolute top-0 h-2 rounded-full bg-primary/70" style={{ left: `${((w[0] - MIN) / (MAX - MIN)) * 100}%`, right: `${100 - ((w[1] - MIN) / (MAX - MIN)) * 100}%` }} />
-                          <input type="range" min={MIN} max={MAX} step={30} value={w[0]} onChange={(e) => setStart(d, +e.target.value)} className="absolute inset-x-0 -top-1 h-4 w-full cursor-pointer appearance-none bg-transparent" />
-                          <input type="range" min={MIN} max={MAX} step={30} value={w[1]} onChange={(e) => setEnd(d, +e.target.value)} className="absolute inset-x-0 -top-1 h-4 w-full cursor-pointer appearance-none bg-transparent" />
-                        </div>
-                        <span className="w-16 text-xs tabular text-muted-foreground">{minutesToLabel(w[1])}</span>
-                      </div>
-                    ) : (
-                      <span className="flex-1 text-sm text-muted-foreground">Unavailable</span>
-                    )}
-                  </div>
+                  <button key={id} aria-pressed={selected}
+                    className={cn('inline-flex min-h-10 items-center gap-2 rounded-lg border px-3 py-2 text-left font-medium focus-ring',
+                      selected ? 'border-primary/50 bg-primary/10 text-primary' : 'border-border hover:bg-secondary')}
+                    onClick={() => change({ preferredLocationIds: selected
+                      ? preferredLocationIds.filter((location) => location !== id) : [...preferredLocationIds, id] })}>
+                    {selected && <Check className="h-4 w-4 shrink-0" />} {name}
+                  </button>
                 )
               })}
             </div>
           </Card>
 
-          {/* Unavailable dates */}
-          <Card className="p-5">
-            <h3 className="mb-3 text-[15px] font-semibold">Specific dates off</h3>
-            <div className="flex flex-wrap gap-2">
-              {unavailable.map((d) => (
-                <span key={d} className="inline-flex items-center gap-1.5 rounded-lg bg-secondary px-2.5 py-1.5 text-[13px] font-medium">
-                  {new Date(`${d}T00:00`).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}
-                  <button onClick={() => setUnavailable((u) => u.filter((x) => x !== d))} className="text-muted-foreground hover:text-danger"><X className="h-3.5 w-3.5" /></button>
-                </span>
-              ))}
-              <div className="inline-flex items-center gap-1">
-                <input type="date" value={newDate} onChange={(e) => setNewDate(e.target.value)} className="h-9 rounded-lg border border-border bg-card px-2 text-sm outline-none focus-ring" />
-                <Button size="sm" variant="outline" disabled={!newDate} onClick={() => { if (newDate && !unavailable.includes(newDate)) setUnavailable((u) => [...u, newDate].sort()); setNewDate('') }}>
-                  <Plus className="h-3.5 w-3.5" /> Add
+          <Card className="p-4 sm:p-5">
+            <h2 className="mb-4 flex items-center gap-2 text-lg font-semibold tracking-tight">
+              <CalendarMinus className="h-5 w-5 text-primary" /> Specific dates off
+            </h2>
+            <form className="flex gap-2" onSubmit={(event) => {
+              event.preventDefault()
+              if (!date || dateError) return
+              change({ unavailableDates: [...unavailableDates, date].sort() })
+              setDate('')
+            }}>
+              <input type="date" aria-label="Date off" min={today} value={date}
+                className={cn(inputClass, 'w-0 flex-1')} onChange={(event) => setDate(event.target.value)} />
+              <Button variant="outline" type="submit" className="h-11 text-[0.9375rem]" disabled={!date || !!dateError}>
+                <Plus className="h-4 w-4" /> Add
+              </Button>
+            </form>
+            {dateError && <p role="alert" className="mt-2 font-medium text-danger">{dateError}</p>}
+            {unavailableDates.map((day) => (
+              <div key={day} className="mt-3 flex items-center justify-between gap-2 border-t border-border pt-3">
+                <time dateTime={day}>{new Date(day + 'T00:00').toLocaleDateString('en-US', { dateStyle: 'medium' })}</time>
+                <Button size="icon" variant="ghost" aria-label={'Remove ' + day}
+                  onClick={() => change({ unavailableDates: unavailableDates.filter((other) => other !== day) })}>
+                  <X className="h-4 w-4" />
                 </Button>
               </div>
-            </div>
+            ))}
           </Card>
         </div>
-
-        {/* Right column */}
-        <div className="space-y-4">
-          <Card className="flex flex-col items-center gap-2 p-5 text-center">
-            <Ring value={weeklyHours} max={maxH} size={96} stroke={8} label={formatHours(weeklyHours, true)} sublabel="available" />
-            <p className="text-sm text-muted-foreground">{formatHours(weeklyHours)} of availability across the week</p>
-          </Card>
-
-          <Card className="p-5">
-            <h3 className="mb-4 text-[15px] font-semibold">Hours preferences</h3>
-            <SliderRow icon={Clock3} label="Preferred / week" value={preferred} min={8} max={45} onChange={setPreferred} suffix="h" />
-            <SliderRow icon={Clock3} label="Minimum" value={minH} min={0} max={30} onChange={setMinH} suffix="h" />
-            <SliderRow icon={Clock3} label="Maximum" value={maxH} min={20} max={48} onChange={setMaxH} suffix="h" />
-          </Card>
-
-          <Card className="p-5">
-            <h3 className="mb-3 inline-flex items-center gap-1.5 text-[15px] font-semibold"><MapPin className="h-4 w-4" /> Preferred locations</h3>
-            <div className="flex flex-wrap gap-2">
-              {LOCATIONS.map((l) => (
-                <button
-                  key={l.id}
-                  onClick={() => toggleLoc(l.id)}
-                  className={cn('rounded-lg px-2.5 py-1.5 text-[13px] font-medium transition-colors', prefLocs.includes(l.id) ? 'bg-primary text-primary-foreground' : 'bg-secondary text-muted-foreground hover:text-foreground')}
-                >
-                  {locationShort(l.id)}
-                </button>
-              ))}
-            </div>
-          </Card>
-        </div>
-      </div>
+      </fieldset>
     </PageShell>
   )
 }
 
-function Toggle({ on, onClick, small }: { on: boolean; onClick: () => void; small?: boolean }) {
+interface TimeSelectProps {
+  label: string
+  value: number
+  min: number
+  max: number
+  onChange: (value: number) => void
+}
+
+function TimeSelect({ label, value, min, max, onChange }: TimeSelectProps) {
+  // Keep minute-precise values already stored in older rosters.
+  const times = value % 30 === 0 ? halfHours : [...halfHours, value].sort((a, b) => a - b)
   return (
-    <button
-      onClick={onClick}
-      className={cn('relative shrink-0 rounded-full transition-colors', small ? 'h-5 w-9' : 'h-6 w-11', on ? 'bg-primary' : 'bg-secondary')}
-    >
-      <span className={cn('absolute top-0.5 rounded-full bg-white shadow transition-all', small ? 'h-4 w-4' : 'h-5 w-5', on ? (small ? 'left-4' : 'left-5') : 'left-0.5')} />
-    </button>
+    <select aria-label={label} className={inputClass} value={value} onChange={(event) => onChange(Number(event.target.value))}>
+      {times.filter((time) => time >= min && time <= max).map((time) => (
+        <option key={time} value={time}>{time === 1440 ? 'Midnight' : minutesToLabel(time)}</option>
+      ))}
+    </select>
   )
 }
 
-function SliderRow({ icon: Icon, label, value, min, max, onChange, suffix }: { icon: typeof Clock3; label: string; value: number; min: number; max: number; onChange: (v: number) => void; suffix?: string }) {
+function Toggle({ label, on, onClick }: { label: string; on: boolean; onClick: () => void }) {
   return (
-    <div className="mb-4 last:mb-0">
-      <div className="mb-1.5 flex items-center justify-between">
-        <span className="inline-flex items-center gap-1.5 text-sm text-muted-foreground"><Icon className="h-3.5 w-3.5" /> {label}</span>
-        <span className="text-sm font-bold tabular">{value}{suffix}</span>
-      </div>
-      <input type="range" min={min} max={max} value={value} onChange={(e) => onChange(+e.target.value)} className="h-2 w-full cursor-pointer appearance-none rounded-full bg-secondary accent-primary" />
-    </div>
+    <button type="button" role="switch" aria-label={label} aria-checked={on} onClick={onClick}
+      className={cn('flex h-6 w-11 shrink-0 items-center rounded-full p-0.5 transition-colors focus-ring',
+        on ? 'bg-primary' : 'bg-muted-foreground/60')}>
+      <span className={cn('h-5 w-5 rounded-full bg-white shadow-sm transition-transform', on && 'translate-x-5')} />
+    </button>
   )
 }

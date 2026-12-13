@@ -32,3 +32,9 @@ export function isSameIso(a: string, b: Date) {
 }
 
 export { addDays, format, startOfWeek, parseISO }
+
+export function shiftTime(shift: { date: string }, minutes: number) {
+  const time = parseISO(shift.date)
+  time.setMinutes(minutes)
+  return time.getTime()
+}
