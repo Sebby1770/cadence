@@ -24,6 +24,26 @@ Managers land on **Team overview**. Pick a location, week and day to explore sta
 3. Save the draft. Use **Drafts** on the schedule to edit or remove it. On phones, open **Filters** to find this option.
 4. Choose **Publish week** to review all drafts, including those hidden by filters. Confirm the count to publish. A connected workspace checks the reviewed versions again before committing the week.
 
+## Fill open shifts
+
+Choose **Plan coverage** on the team dashboard or **Fill openings** in the weekly schedule. Select a week and location, then choose whether to prioritise role and location fit or people with fewer booked hours. The preview shows how the selected changes affect weekly coverage, paid hours and estimated labour at the listed position rates.
+
+![Coverage planner with weekly openings, suggested assignments and estimated cost](docs/planner.webp)
+
+1. Select a day, **Proposed** or **Open** to inspect the list. The bars show future openings. The coverage percentage counts all published assignments and unfilled shifts for the week, including pending requests and openings that already started.
+2. Choose a different eligible person or **Leave open**. **Match details** explains each suggestion. **Why no match?** shows common reasons a shift has no eligible staff.
+3. Choose **Review plan** to see every assignment, including those hidden by the list filters. Confirm to publish them together. The shifts leave the marketplace and the workspace receives a roster notification and activity record.
+
+The planner considers the most constrained openings first. It allows same-department cover when the employee has the required skills. It checks approved leave, availability, overnight conflicts and weekly maximums across locations. Drafts and pending pickups reserve hours. Hours count towards the week in which each shift starts. The matching heuristic does not guarantee maximum coverage. Changing the week, location or priority rebuilds the preview. Manual edits last until you leave or rebuild the plan.
+
+## Compare attendance with the roster
+
+Open **Who’s working** from the dashboard. Drag the marker or use the arrow keys to inspect scheduled shifts at a particular minute. The chart samples scheduled staffing every 15 minutes. Filter the list by name, team, location or shift start.
+
+![Daily staffing graph with live attendance totals and shift timelines](docs/attendance.webp)
+
+Live counts use active clocks at the selected location. **No active clock** means a current scheduled shift has no matching open clock at that site. An employee can be clocked in without a scheduled shift. The live counts show the current time even when inspecting a different time on today's chart.
+
 ## Find your next shift
 
 Select **View schedule** on the dashboard to jump to your next shift. On a phone, pick a day from the week strip to see the shifts in time order. On a larger screen, use the sidebar button to give the calendar more space. The **Aa** button enlarges text and remembers your choice on this device. Press **⌘K** or **Ctrl+K** to search pages, teammates, and locations.
@@ -76,7 +96,7 @@ npm run seed:apply
 
 These commands assume the Data API exposes the public schema and the demo roles have table privileges. Projects configured with explicit API grants need those grants on the demo tables before seeding.
 
-For an existing connected demo, apply pending migrations with `supabase db push`. The [time entries migration](supabase/migrations/20261214000100_time_entries.sql) enables the shared clock. Finish any old browser-only timers before upgrading a connected demo. They are not imported into the database. Scheduling remains available while the clock migration is pending.
+For an existing connected demo, apply pending migrations with `supabase db push`. The [coverage plan migration](supabase/migrations/20261217000100_coverage_plan.sql) enables publishing a reviewed plan as a single transaction. If any selected shift changed or a person is no longer eligible, the transaction rolls back. Refresh the workspace before building a new plan. The [time entries migration](supabase/migrations/20261214000100_time_entries.sql) enables the shared clock. Finish any old browser-only timers before upgrading a connected demo. They are not imported into the database. Scheduling remains available while the clock migration is pending.
 
 The roster migration adds transactional draft editing, removal and reviewed publishing. Each successful change creates an activity entry. The availability trigger checks working hours, date and location lists, and workspace membership of locations on new writes. Existing rows are left in place. The editor uses your local date to reject new days off in the past. The database also rejects newly added dates that have already passed in every time zone.
 

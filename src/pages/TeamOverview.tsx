@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-import { ArrowUpRight, ArrowRight, CalendarDays, CalendarPlus, ChevronLeft, ChevronRight, Clock3, Plus, Repeat2, ShoppingBag } from 'lucide-react'
+import { ArrowUpRight, ArrowRight, CalendarDays, CalendarPlus, WandSparkles, ChevronLeft, ChevronRight, Clock3, Plus, Repeat2, ShoppingBag } from 'lucide-react'
 import { Avatar } from '@/components/ui'
 import { ShiftEditor } from '@/components/schedule/ShiftEditor'
 import { shiftRange } from '@/components/shared/ShiftBits'
@@ -8,6 +8,7 @@ import { LOCATIONS } from '@/data/mock'
 import { getEmployee, isScheduled, locationName, positionName, shiftHours, shiftPay, workingNow } from '@/data/selectors'
 import { addDays, dayLabel, dayNum, format, fullDate, iso, parseISO, weekDates, weekRangeLabel } from '@/lib/dates'
 import { currency, formatHours, minutesToLabel, plural } from '@/lib/utils'
+import { attendance } from '@/lib/attendance'
 import { useStore } from '@/store/useStore'
 import './team-overview.css'
 
@@ -31,7 +32,9 @@ export function TeamOverview({ now, greeting }: { now: Date; greeting: string })
   const week = weekDates(cursor)
   const selected = shifts.filter((s) => !location || s.locationId === location)
   const entries = useStore((s) => s.timeEntries)
-  const active = entries.filter((entry) => entry.end === null && (!location || entry.locationId === location))
+  const unavailable = useStore((s) => s.clockUnavailable)
+  const { active, working, paused, missing } = attendance(shifts, entries, now, location)
+  const teamUrl = '/whos-working?' + new URLSearchParams({ location })
   const live = workingNow(selected, now)
   const days = week.map((day) => {
     const items = selected.filter((s) => s.date === day)
@@ -57,6 +60,7 @@ export function TeamOverview({ now, greeting }: { now: Date; greeting: string })
       <p><CalendarDays size={17} /> {format(now, 'EEEE, MMMM d')}</p>
       <h1>{greeting}</h1>
       <div className="team-banner-links">
+        <Link className="plan-link" to={'/planner?' + new URLSearchParams({ date, location })}><WandSparkles size={17} /> Plan coverage</Link>
         <Link to={url(date)}>View schedule <ArrowRight size={16} /></Link>
         <button onClick={() => setCreating(true)}><Plus size={17} /> New shift</button>
       </div>
@@ -123,6 +127,13 @@ export function TeamOverview({ now, greeting }: { now: Date; greeting: string })
         </section>
       </div>
       <div className="dash-stack">
+        {!unavailable && <section className="dash-panel team-presence">
+          <div className="dash-section-header"><h2 className="live-title"><i />Live attendance</h2>
+            <Link className="dash-text-link" to={teamUrl}>View <ArrowUpRight size={15} /></Link>
+          </div>
+          <div><Link to={teamUrl + '&view=working'}><b>{working.length}</b>Working</Link><Link to={teamUrl + '&view=break'}><b>{paused.length}</b>On break</Link>
+            <Link to={teamUrl + '&view=missing'}><b>{missing.length}</b>No active clock</Link></div>
+        </section>}
         <section className="dash-panel team-inbox">
           <div className="dash-section-header"><h2>Needs review</h2><span>{pickups + swaps + timeOff}</span></div>
           {[
@@ -151,7 +162,7 @@ export function TeamOverview({ now, greeting }: { now: Date; greeting: string })
         <section className="dash-panel dash-team">
           <div className="dash-section-header">
             <h2>Scheduled now</h2>
-            <Link className="dash-text-link" to="/whos-working">View team <ArrowUpRight size={15} /></Link>
+            <Link className="dash-text-link" to={teamUrl}>View team <ArrowUpRight size={15} /></Link>
           </div>
           {live.length ? <ul>
             {live.slice(0, 5).map(({ employee, shift }) => <li key={shift.id}>

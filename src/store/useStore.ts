@@ -1,3 +1,4 @@
+import { coverageIssue, stalePlan, type Assignment } from '@/lib/coverage'
 import { create } from 'zustand'
 import { persist, createJSONStorage } from 'zustand/middleware'
 import {
@@ -28,6 +29,7 @@ import {
   fetchCompanies,
   fetchOperational,
   fetchReference,
+  commitCoverage,
   managePickup,
   recordClockEvent,
   manageRosterWeek,
@@ -108,6 +110,8 @@ interface StoreState {
   pickUpShift: (shiftId: string) => Promise<boolean>
   decidePickup: (shiftId: string, expectedEmployeeId: string, approve: boolean) => Promise<boolean>
   releaseShift: (shiftId: string) => void
+  applyingCoverage: boolean
+  applyCoverage: (monday: string, plan: Assignment[]) => Promise<string | null>
   discardDraft: (original: Shift) => Promise<string | null>
   saveDraft: (draft: Shift, original?: Shift) => Promise<string | null>
   offerShift: (shiftId: string, kind: SwapRequest['kind'], toEmployeeId?: string | null, message?: string) => void
@@ -324,7 +328,7 @@ export const useStore = create<StoreState>()(
         setReferenceData(reference)
         setActiveCompany(company.id)
         set({
-          ...data, companies, availabilitySaving: false, currentUserId: user.id, activeCompanyId: company.id, hydrated: true, loadError: null,
+          ...data, companies, applyingCoverage: false, availabilitySaving: false, currentUserId: user.id, activeCompanyId: company.id, hydrated: true, loadError: null,
           timeEntries, clock: clockFrom(activeEntry(timeEntries, user.id)), clockSaving: false,
           clockUnavailable: data.clockUnavailable ?? get().clockUnavailable,
         })
@@ -679,6 +683,57 @@ export const useStore = create<StoreState>()(
           set((s) => ({ recognition: [row, ...s.recognition] }))
           get().addToast({ title: 'Recognition posted 🎉', kind: 'success' })
           remote.insertRecognition(row)
+        },
+
+        applyingCoverage: false,
+        applyCoverage: async (monday, plan) => {
+          const { activeCompanyId: company, currentUserId: actor, backend, role, hydrated, applyingCoverage, shifts, leaves } = get()
+          const manager = getEmployee(actor)
+          if (!hydrated || !manager || manager.role === 'employee' || role === 'employee') return 'Manager access required.'
+          if (applyingCoverage) return 'Already applying a plan.'
+          const issue = coverageIssue({ monday, employees: getReferenceData().employees, shifts, leaves, now: new Date() }, plan)
+          if (issue) return issue
+          const version = workspaceVersion
+          set({ applyingCoverage: true })
+          try {
+            let receipt: Required<RosterChanges>
+            if (backend === 'supabase') {
+              receipt = await commitCoverage(company, actor, monday, plan)
+              if (version !== workspaceVersion) return 'Workspace changed.'
+              ++refreshVersion
+            } else {
+              const createdAt = new Date().toISOString()
+              const summary = `Filled ${plan.length} open ${plan.length === 1 ? 'shift' : 'shifts'} for the week of ${monday}.`
+              const current = new Map(shifts.map((s) => [s.id, s]))
+              receipt = {
+                shifts: plan.map(({ shift, employeeId }) => ({
+                  ...current.get(shift.id)!, status: 'published', employeeId, updatedAt: uid('revision'),
+                })),
+                audit: { id: uid('au'), actorId: actor, companyId: company, action: 'shift.coverage', entity: 'roster', entityId: monday, createdAt, summary },
+                notification: { id: uid('n'), actorId: actor, kind: 'roster', title: 'Coverage updated', body: summary, createdAt, read: false },
+              }
+            }
+            const changed = new Map(receipt.shifts.map((s) => [s.id, s]))
+            const next = {
+              shifts: get().shifts.map((s) => changed.get(s.id) ?? s),
+              audit: [receipt.audit, ...get().audit.filter((a) => a.id !== receipt.audit.id)].slice(0, 200),
+              notifications: [receipt.notification, ...get().notifications.filter((n) => n.id !== receipt.notification.id)],
+            }
+            if (backend === 'mock') saveDemoWorkspace({ ...demoSession.workspaces[company], ...next }, true)
+            set(next)
+            get().addToast({ title: 'Coverage updated', description: receipt.audit.summary, kind: 'success' })
+            return null
+          } catch (error) {
+            if (version !== workspaceVersion) return 'Workspace changed.'
+            if (backend === 'mock') return 'Unable to save the plan. Check browser storage.'
+            const code = (error as { code?: string }).code
+            if (code === 'PGRST202' || code === '42883') return 'Apply the coverage plan migration in Supabase before saving.'
+            await refreshOps()
+            if (code === '23P01' || code === '40001') return 'A shift or employee changed. Reload to refresh availability and review the plan again.'
+            return 'Unable to confirm coverage. Check the latest schedule before retrying.'
+          } finally {
+            if (version === workspaceVersion) set({ applyingCoverage: false })
+          }
         },
 
         changeRosterWeek: async (monday, action) => {

@@ -370,3 +370,59 @@ describe('recorded time', () => {
     expect(localStorage.getItem('cadence-store')).not.toContain('clock')
   })
 })
+
+describe('coverage submissions', () => {
+  it('requires manager view and saves the whole reviewed plan with one audit and notice', async () => {
+    const state = (await import('./useStore')).useStore.getState
+    await state().hydrate()
+    const { EMPLOYEES } = await import('@/data/mock')
+    const { suggestCoverage } = await import('@/lib/coverage')
+    const monday = '2030-04-08'
+    const plan = suggestCoverage({ ...state(), employees: EMPLOYEES, monday, now: new Date() }, '', 'fit')
+    expect(plan.length).toBeGreaterThan(1)
+    state().setRole('employee')
+    expect(await state().applyCoverage(monday, plan)).toMatch(/Manager/)
+    state().setRole('manager')
+    const before = state()
+    const storage = vi.spyOn(sessionStorage, 'setItem').mockImplementation(() => { throw new Error('Full') })
+    expect(await state().applyCoverage(monday, plan)).toMatch(/storage/)
+    expect(state().shifts).toBe(before.shifts)
+    expect(state().audit).toBe(before.audit)
+    storage.mockRestore()
+    expect(await state().applyCoverage(monday, plan)).toBeNull()
+    expect(await state().applyCoverage(monday, plan)).toMatch(/changed/)
+    vi.resetModules()
+    const restored = (await import('./useStore')).useStore.getState
+    await restored().hydrate()
+    expect(restored().notifications).toHaveLength(before.notifications.length + 1)
+    expect(restored().audit.filter((a) => a.action === 'shift.coverage')).toHaveLength(1)
+    for (const p of plan) expect(restored().shifts.find((s) => s.id === p.shift.id)).toMatchObject({ employeeId: p.employeeId, status: 'published' })
+  })
+
+  it('ignores a delayed response from another company and guards duplicate clicks', async () => {
+    const { state, operations, fetchOps, companyData } = await setupLiveWorkspaces()
+    const actor = companyData('North').reference.employees[0]
+    const monday = '2030-04-08'
+    const shift = { ...companyData('North').shifts[0], date: monday, start: 600, end: 780,
+      employeeId: null, status: 'open' as const, positionId: actor.positionId, requiredSkills: [] }
+    fetchOps.mockResolvedValueOnce({ ...operations('North'), shifts: [shift] })
+    await state().hydrate()
+    const remote = await import('@/data/remote')
+    const late = deferred<Awaited<ReturnType<typeof remote.commitCoverage>>>()
+    const write = vi.spyOn(remote, 'commitCoverage').mockReturnValueOnce(late.promise)
+    const plan = [{ shift, employeeId: actor.id }]
+    const saving = state().applyCoverage(monday, plan)
+    expect(await state().applyCoverage(monday, plan)).toMatch(/Already/)
+    expect(write).toHaveBeenCalledTimes(1)
+    await state().switchCompany('East')
+    late.resolve({ shifts: [{ ...shift, status: 'published', employeeId: actor.id }], audit: companyAudit(), notification: {
+      id: 'late', kind: 'roster', title: '', body: '', read: false, createdAt: '',
+    } })
+    expect(await saving).toMatch(/Workspace changed/)
+    expect(state().shifts).toEqual(operations('East').shifts)
+    expect(state().applyingCoverage).toBe(false)
+    function companyAudit() {
+      return { id: 'late', companyId: 'North', actorId: actor.id, action: 'shift.coverage', entity: 'roster', entityId: monday, summary: '', createdAt: '' }
+    }
+  })
+})

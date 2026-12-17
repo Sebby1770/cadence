@@ -172,6 +172,17 @@ function pick<T>(arr: T[], seed: string, count: number): T[] {
   return scored.slice(0, count).map((x) => x.v)
 }
 
+// Give the sample roster relevant skills for the departments it covers.
+const coreSkills: Record<string, string> = {
+  'd-floor': 'Customer Service', 'd-kitchen': 'Food Safety', 'd-bar': 'Cocktails',
+  'd-sales': 'Cash Handling', 'd-support': 'Inventory', 'd-mgmt': 'Training',
+}
+
+const specialistSkill: Record<string, string> = {
+  'p-barista': 'Barista', 'p-chef': 'Sauté', 'p-line': 'Grill', 'p-bartender': 'Cocktails',
+  'p-keyholder': 'Closing', 'p-stock': 'Inventory',
+}
+
 export let EMPLOYEES: Employee[] = ROSTER.map((seed, i): Employee => {
   const [name, departmentId, positionId, role = 'employee'] = seed
   const firstName = name.split(' ')[0]
@@ -179,6 +190,9 @@ export let EMPLOYEES: Employee[] = ROSTER.map((seed, i): Employee => {
   const r = (k: string) => seededRandom(`${id}-${k}`)
   const homeLocationId = LOCATIONS[Math.floor(r('loc') * LOCATIONS.length)].id
   const skills = pick(SKILLS, `${id}-sk`, 3 + Math.floor(r('nsk') * 3))
+  for (const skill of [coreSkills[departmentId], specialistSkill[positionId]]) {
+    if (skill && !skills.includes(skill)) skills.push(skill)
+  }
   const certs = pick(CERTS, `${id}-ce`, 1 + Math.floor(r('nce') * 2))
   const badges = pick(BADGES.map((b) => b.id), `${id}-bd`, 2 + Math.floor(r('nbd') * 3))
   const imgIndex = ((i * 3 + 7) % 70) + 1
@@ -186,7 +200,7 @@ export let EMPLOYEES: Employee[] = ROSTER.map((seed, i): Employee => {
   const windows: Record<number, [number, number] | null> = {}
   for (let d = 0; d < 7; d++) {
     const off = r(`day-${d}`) < 0.18
-    windows[d] = off ? null : [360 + Math.floor(r(`ws-${d}`) * 180), 1200 + Math.floor(r(`we-${d}`) * 240)]
+    windows[d] = off ? null : i % 2 === 0 ? [360, 1140] : [540, 1380]
   }
 
   return {
@@ -339,7 +353,7 @@ for (let day = 0; day < RANGE_DAYS; day++) {
         departmentId: dept.id,
         locationId: loc.id,
         status: employeeId ? (day < 3 ? 'confirmed' : 'published') : 'open',
-        requiredSkills: pick(SKILLS, `${sid}-rs`, 1 + Math.floor(r('nrs') * 2)),
+        requiredSkills: specialistSkill[pos.id] ? [...new Set([coreSkills[dept.id], specialistSkill[pos.id]])] : [coreSkills[dept.id]],
         distanceMi,
         breakMin: tpl.end - tpl.start > 300 ? 30 : 0,
         note: r('note') < 0.12 ? 'Expecting a delivery mid-shift.' : undefined,

@@ -1,152 +1,144 @@
-import { useMemo, useState } from 'react'
-import { motion } from 'framer-motion'
-import { ChevronLeft, ChevronRight, Search, Sunrise, Sun, Sunset, Moon, Users } from 'lucide-react'
+import { useState } from 'react'
+import { Link, useSearchParams } from 'react-router-dom'
+import { ArrowUpRight, ChevronLeft, ChevronRight, Search, Users } from 'lucide-react'
 import { useStore } from '@/store/useStore'
 import { useNow } from '@/hooks/useNow'
 import { DEPARTMENTS, LOCATIONS } from '@/data/mock'
-import type { Employee, Shift } from '@/data/types'
-import {
-  departmentKey,
-  departmentName,
-  getEmployee,
-  liveStatus,
-  locationShort,
-  positionName,
-  scheduledOn,
-  timeBlock,
-  type TimeBlock,
-} from '@/data/selectors'
-import { cn, minutesToLabel } from '@/lib/utils'
-import { addDays, iso, fullDate } from '@/lib/dates'
-import { Avatar, Card, DeptDot, StatusPill } from '@/components/ui'
-import { PageHeader, PageShell } from '@/components/layout/PageHeader'
+import { departmentKey, getEmployee, locationName, positionName, scheduledOn, timeBlock } from '@/data/selectors'
+import { attendance, daySpan, dayState } from '@/lib/attendance'
+import { minutesToLabel } from '@/lib/utils'
+import { addDays, format, fullDate, iso, parseISO } from '@/lib/dates'
+import { Avatar, DeptDot } from '@/components/ui'
+import { shiftRange } from '@/components/shared/ShiftBits'
+import { PageShell } from '@/components/layout/PageHeader'
+import './operations.css'
 
-const BLOCKS: { key: TimeBlock; label: string; icon: typeof Sun; tint: string }[] = [
-  { key: 'morning', label: 'Morning', icon: Sunrise, tint: 'text-amber-500' },
-  { key: 'afternoon', label: 'Afternoon', icon: Sun, tint: 'text-orange-500' },
-  { key: 'evening', label: 'Evening', icon: Sunset, tint: 'text-rose-500' },
-  { key: 'night', label: 'Night', icon: Moon, tint: 'text-indigo-400' },
-]
+type Mode = 'all' | 'scheduled' | 'working' | 'break' | 'missing'
+const labels = { all: 'All shifts', scheduled: 'Scheduled now', working: 'Working', break: 'On break', missing: 'No active clock' }
 
 export default function WhosWorking() {
-  const now = useNow(60_000)
+  const now = useNow(15000)
   const shifts = useStore((s) => s.shifts)
-  const [cursor, setCursor] = useState(() => new Date())
-  const [loc, setLoc] = useState<'all' | string>('all')
-  const [q, setQ] = useState('')
-
-  const date = iso(cursor)
-
-  const staffed = useMemo(
-    () =>
-      scheduledOn(shifts, date)
-        .filter((s) => s.employeeId && (loc === 'all' || s.locationId === loc))
-        .map((s) => ({ shift: s, emp: getEmployee(s.employeeId)! }))
-        .filter((x) => x.emp && x.emp.name.toLowerCase().includes(q.trim().toLowerCase())),
-    [shifts, date, loc, q],
-  )
-
-  const buckets = BLOCKS.map((b) => ({
-    ...b,
-    items: staffed.filter((x) => timeBlock(x.shift) === b.key).sort((a, b2) => a.shift.start - b2.shift.start),
-  }))
-
-  const deptCounts = DEPARTMENTS.map((d) => ({
-    d,
-    count: staffed.filter((x) => x.shift.departmentId === d.id).length,
-  })).filter((x) => x.count)
-
-  return (
-    <PageShell>
-      <PageHeader
-        title="Who's Working"
-        subtitle={fullDate(date)}
-        actions={
-          <div className="flex items-center rounded-xl border border-border bg-card">
-            <button aria-label="Previous day" onClick={() => setCursor((c) => addDays(c, -1))} className="flex h-9 w-9 items-center justify-center rounded-l-xl text-muted-foreground hover:bg-secondary"><ChevronLeft className="h-4 w-4" /></button>
-            <button onClick={() => setCursor(new Date())} className="h-9 border-x border-border px-3 text-xs font-medium hover:bg-secondary">Today</button>
-            <button aria-label="Next day" onClick={() => setCursor((c) => addDays(c, 1))} className="flex h-9 w-9 items-center justify-center rounded-r-xl text-muted-foreground hover:bg-secondary"><ChevronRight className="h-4 w-4" /></button>
-          </div>
-        }
-      />
-
-      {/* Summary strip */}
-      <Card className="flex flex-col gap-4 p-4 lg:flex-row lg:items-center">
-        <div className="flex items-center gap-3">
-          <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-primary/12 text-primary"><Users className="h-6 w-6" /></div>
-          <div>
-            <p className="text-2xl font-bold tabular leading-none">{staffed.length}</p>
-            <p className="text-xs text-muted-foreground">shifts {date === iso(now) ? 'today' : 'this day'}</p>
-          </div>
+  const entries = useStore((s) => s.timeEntries)
+  const unavailable = useStore((s) => s.clockUnavailable)
+  const manager = useStore((s) => s.role !== 'employee')
+  const [params] = useSearchParams()
+  const [focus, setFocus] = useState('')
+  const [location, setLocation] = useState(LOCATIONS.find((l) => l.id === params.get('location'))?.id ?? '')
+  const [search, setSearch] = useState('')
+  const [dept, setDept] = useState('')
+  const [period, setPeriod] = useState('')
+  const [mode, setMode] = useState<Mode>(() => (Object.keys(labels) as Mode[]).find((key) => key === params.get('view')) ?? 'all')
+  const [minute, setMinute] = useState<number | null>(null)
+  const date = focus || iso(now)
+  const today = date === iso(now)
+  const live = today && !unavailable
+  const cursor = parseISO(date)
+  const point = minute ?? (today ? now.getHours() * 60 + now.getMinutes() : 720)
+  const matches = (id: string | null) => getEmployee(id)?.name.toLowerCase().includes(search.trim().toLowerCase())
+  const roster = scheduledOn(shifts, date).filter((s) => (!location || s.locationId === location) && matches(s.employeeId)
+    && (!dept || s.departmentId === dept) && (!period || timeBlock(s) === period))
+    .map((s) => ({ s, ...daySpan(s, date) })).sort((a, b) => a.start - b.start || a.end - b.end)
+  const status = attendance(shifts, entries, now, location)
+  const actual = mode === 'working' ? status.working : mode === 'break' ? status.paused : status.active
+  const rows = roster.filter(({ s, start, end }) => {
+    if (minute !== null) return start <= minute && minute < end
+    if (!live || mode === 'all') return true
+    if (mode === 'missing') return status.missing.includes(s)
+    if (mode === 'scheduled') return status.scheduled.includes(s)
+    return status.scheduled.includes(s) && actual.some((e) => e.employeeId === s.employeeId && e.locationId === s.locationId)
+  })
+  const extra = live && minute === null && !period && !['missing','scheduled'].includes(mode)
+    ? status.extra.filter((e) => actual.includes(e) && matches(e.employeeId) && (!dept || getEmployee(e.employeeId)?.departmentId === dept)) : []
+  const histogram = Array.from({ length: 96 }, (_, n) => roster.filter(({ start, end }) => start <= n * 15 && n * 15 < end).length)
+  const peak = Math.max(1, ...histogram)
+  const count = roster.filter(({ start, end }) => start <= point && point < end).length
+  function change(view: Mode, day = focus) {
+    setMinute(null)
+    setMode(view)
+    setFocus(day)
+    setSearch('')
+    setDept('')
+    setPeriod('')
+  }
+  const stats = [
+    ['scheduled',status.scheduled.length], ['working',status.working.length],
+    ['break',status.paused.length], ['missing',status.missing.length],
+  ] as const
+  return <PageShell className="ops">
+    <header className="op-head">
+      <h1>Who’s working</h1>
+      <div className="op-tools">
+        <select aria-label="Filter by location" value={location} onChange={(e) => setLocation(e.target.value)}>
+          <option value="">All locations</option>
+          {LOCATIONS.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}
+        </select>
+        <div className="op-nav">
+          <button aria-label="Previous day" onClick={() => change('all', iso(addDays(cursor,-1)))}><ChevronLeft /></button>
+          <button onClick={() => change('all','')}>Today</button>
+          <button aria-label="Next day" onClick={() => change('all', iso(addDays(cursor,1)))}><ChevronRight /></button>
         </div>
-        <div className="flex flex-1 flex-wrap items-center gap-3">
-          {deptCounts.map(({ d, count }) => (
-            <div key={d.id} className="inline-flex items-center gap-1.5 rounded-lg bg-secondary/60 px-2.5 py-1.5 text-xs">
-              <DeptDot dept={d.key} /> <span className="font-medium">{d.name}</span>
-              <span className="tabular text-muted-foreground">{count}</span>
-            </div>
-          ))}
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="flex h-10 w-full items-center sm:w-44 gap-2 rounded-xl bg-secondary/60 px-3">
-            <Search className="h-4 w-4 text-muted-foreground" />
-            <input aria-label="Search staff" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search staff…" className="h-full min-w-0 flex-1 bg-transparent text-sm focus-ring" />
-          </div>
-          <select aria-label="Filter by location" value={loc} onChange={(e) => setLoc(e.target.value)} className="h-10 w-full rounded-xl border border-input bg-card px-2 text-sm focus-ring sm:w-auto">
-            <option value="all">All stores</option>
-            {LOCATIONS.map((l) => <option key={l.id} value={l.id}>{l.short}</option>)}
+      </div>
+    </header>
+    <section className="op-hero roll-hero">
+      <div className="op-head">
+        <div><p>{fullDate(date)}</p><h2>{count} scheduled at {minutesToLabel(point)}</h2></div>
+        {minute !== null && <button className="roll-reset" onClick={() => setMinute(null)}>Show full day</button>}
+      </div>
+      <div className="roll-graph">
+        {histogram.map((v,i) => <i key={i} style={{ height: v / peak * 100 + '%' }} data-active={i === Math.floor(point / 15)} />)}
+        <b style={{ left: point / 14.4 + '%' }} />
+        <input type="range" min="0" max="1439" value={point} aria-label="Inspect schedule by time" aria-valuetext={minutesToLabel(point)}
+          onChange={(e) => { setMode('all'); setMinute(Number(e.target.value)) }} />
+      </div>
+      <div className="roll-scale">{['12am','4am','8am','12pm','4pm','8pm','12am'].map((t,i) => <span key={i}>{t}</span>)}</div>
+      <p>Drag the marker to see who’s scheduled at any time.</p>
+    </section>
+    {live && <div className="roll-stats" role="group" aria-label="Live attendance">
+      {stats.map(([key, value]) => <button key={key} aria-pressed={mode === key && minute === null} onClick={() => change(mode === key ? 'all' : key)}>
+        <span>{labels[key]}</span><strong>{value}</strong>
+      </button>)}
+    </div>}
+    <section className="op-panel roll-roster">
+      <div className="op-head">
+        <h2>{minute !== null ? 'At ' + minutesToLabel(minute) : live ? labels[mode] : 'All shifts'} · {rows.length + extra.length}</h2>
+        <div className="op-tools">
+          <label className="op-search"><Search size={16} /><input aria-label="Search staff" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search staff" /></label>
+          <select aria-label="Department" value={dept} onChange={(e) => setDept(e.target.value)}>
+            <option value="">All teams</option>{DEPARTMENTS.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
+          </select>
+          <select aria-label="Shift start" value={period} onChange={(e) => setPeriod(e.target.value)}>
+            <option value="">All starts</option>{['Morning','Afternoon','Evening','Night'].map((name) => <option key={name} value={name.toLowerCase()}>{name}</option>)}
           </select>
         </div>
-      </Card>
-
-      <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
-        {buckets.map((b) => (
-          <div key={b.key} className="flex flex-col">
-            <div className="mb-2 flex items-center gap-2 px-1">
-              <b.icon className={cn('h-4 w-4', b.tint)} />
-              <h3 className="text-sm font-semibold">{b.label}</h3>
-              <span className="ml-auto flex h-5 min-w-[20px] items-center justify-center rounded-full bg-secondary px-1.5 text-xs font-semibold text-muted-foreground">{b.items.length}</span>
-            </div>
-            <div className="flex-1 space-y-2 rounded-2xl bg-secondary/30 p-2">
-              {b.items.length ? (
-                b.items.map((x, i) => <StaffCard key={x.shift.id} emp={x.emp} shift={x.shift} now={now} date={date} shifts={shifts} index={i} />)
-              ) : (
-                <p className="py-8 text-center text-xs text-muted-foreground">No one scheduled</p>
-              )}
-            </div>
-          </div>
-        ))}
       </div>
-    </PageShell>
-  )
-}
-
-function StaffCard({ emp, shift, now, date, shifts, index }: { date: string; emp: Employee; shift: Shift; now: Date; shifts: Shift[]; index: number }) {
-  const status = date === iso(now) ? liveStatus(shifts, emp, now) : date < iso(now) ? 'finished' : 'scheduled'
-  return (
-    <motion.div
-      initial={{ opacity: 0, y: 8 }}
-      animate={{ opacity: 1, y: 0 }}
-      transition={{ delay: Math.min(index * 0.03, 0.3) }}
-      className="rounded-xl border border-border bg-card p-3 shadow-soft"
-    >
-      <div className="flex items-center gap-2.5">
-        <Avatar src={emp.avatar} name={emp.name} size="md" status={status} />
-        <div className="min-w-0 flex-1">
-          <p className="truncate text-sm font-semibold">{emp.name}</p>
-          <p className="truncate text-xs text-muted-foreground">{positionName(shift.positionId)}</p>
+      {live && <div className="roll-note">
+        <span>Clock status as of {format(now,'h:mm a')} · Matches require the same location.</span>
+        {manager && <Link to="/clock?view=team">Timesheet <ArrowUpRight size={16} /></Link>}
+      </div>}
+      {extra.map((entry) => {
+        const name = getEmployee(entry.employeeId)?.name ?? 'Team member'
+        return <div className="roll-row" key={entry.id}>
+          <Avatar name={name} /><div><strong>{name}</strong><p>{locationName(entry.locationId)}</p></div>
+          <div><strong>Clocked in at {format(entry.start,'h:mm a')}</strong><p>No current shift here</p></div>
+          <span className="roll-status" data-state={status.paused.includes(entry) ? 'On break' : 'Working'}>{status.paused.includes(entry) ? 'On break' : 'Working'}</span>
         </div>
-      </div>
-      <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2">
-        <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
-          <DeptDot dept={departmentKey(shift.departmentId)} /> {departmentName(shift.departmentId)}
-        </span>
-        <span className="rounded-md bg-secondary px-1.5 py-0.5 text-xs font-medium text-muted-foreground">{locationShort(shift.locationId)}</span>
-      </div>
-      <div className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-border pt-2">
-        <span className="text-xs tabular text-muted-foreground">{shift.date < date && 'Yesterday '}{minutesToLabel(shift.start)} – {minutesToLabel(shift.end)}{shift.end >= 1440 && shift.date === date && ' (+1 day)'}</span>
-        <StatusPill status={status} />
-      </div>
-    </motion.div>
-  )
+      })}
+      {rows.map(({ s, left, width }) => {
+        const employee = getEmployee(s.employeeId)!
+        const state = dayState(s, now, date, live ? status.active : [])
+        const label = !live ? (date < iso(now) ? 'Ended' : 'Scheduled') : state
+        return <Link className="roll-row" key={s.id} to={'/schedule?' + new URLSearchParams({ date: s.date, shift: s.id, view: 'day' })}>
+          <Avatar name={employee.name} />
+          <div><strong>{employee.name}</strong><p><DeptDot dept={departmentKey(s.departmentId)} /> {positionName(s.positionId)} · {locationName(s.locationId)}</p></div>
+          <div><strong>{s.date < date && 'Yesterday '}{shiftRange(s)}</strong>
+            <div className="roll-track"><i style={{ left, width }} />{(minute !== null || today) && <b style={{ left: point / 14.4 + '%' }} />}</div>
+          </div>
+          <span className="roll-status" data-state={label}>{label}</span>
+          <ChevronRight size={17} />
+        </Link>
+      })}
+      {!extra.length && !rows.length && <div className="op-empty"><Users size={28} />No one matches this view.<button onClick={() => change('all')}>Show all shifts</button></div>}
+    </section>
+  </PageShell>
 }

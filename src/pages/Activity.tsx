@@ -16,6 +16,7 @@ const META: Record<string, { icon: LucideIcon; tint: string }> = {
   'clock.out': { icon: Timer, tint: 'bg-primary/12 text-primary' },
   'clock.pause': { icon: Coffee, tint: 'bg-warning/15 text-warning' },
   'clock.resume': { icon: Coffee, tint: 'bg-success/12 text-success' },
+  'shift.coverage': { icon: UserCheck, tint: 'bg-success/12 text-success' },
   'shift.draft': { icon: Copy, tint: 'bg-accent text-accent-foreground' },
   'shift.discard': { icon: Undo2, tint: 'bg-warning/15 text-warning' },
   'shift.move': { icon: Move, tint: 'bg-primary/12 text-primary' },

@@ -64,3 +64,5 @@ jobs:
         run: psql -v ON_ERROR_STOP=1 -f scripts/tests/shift-drafts.sql
       - name: Verify time clock and break tracking
         run: psql -v ON_ERROR_STOP=1 -f scripts/tests/time-clock.sql
+      - name: Verify atomic coverage plans
+        run: psql -v ON_ERROR_STOP=1 -f scripts/tests/coverage.sql

@@ -9,6 +9,11 @@ that records every schedule change, swap, leave decision, and workspace event.
 
 ## Unreleased
 
+- Added a weekly coverage planner with editable suggestions, two ranking options, cost estimates, and manager review.
+- Added a transactional Supabase function that rechecks the selected shifts and staff before publishing the full plan.
+- Rebuilt Who’s working with an interactive daily timeline, live attendance filters and dashboard links.
+- Updated sample skills and availability, and patched the semver development dependency.
+
 - Replaced sample time history with saved shifts, individual breaks, a weekly comparison against scheduled hours and filtered CSV downloads.
 - Added a running clock across pages, a dashboard list of clocked-in staff, and a clock filter in Activity. Removed simulated GPS, photo and QR verification controls.
 - Added a Supabase migration for server-timed clock events, version checks and activity records. See the [connected demo upgrade notes](README.md#connected-demo-with-supabase).

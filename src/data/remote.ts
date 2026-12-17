@@ -1,3 +1,4 @@
+import type { Assignment } from '@/lib/coverage'
 import type { TimeEntry, ClockAction } from '@/lib/timeClock'
 import type { RosterAction, RosterChanges } from '@/lib/rosterWeek'
 import { pickupMessages, type PickupAction, type PickupResult } from '@/lib/pickup'
@@ -170,6 +171,18 @@ const toTimeEntry = (row: Record<string, any>): TimeEntry => ({
   id: row.id, employeeId: row.employee_id, locationId: row.location_id, start: row.started_ms,
   end: row.ended_ms, breaks: row.breaks, version: row.version,
 })
+
+export async function commitCoverage(company: string, actor: string, monday: string, plan: Assignment[]) {
+  const client = getSupabase()
+  if (!client) throw new Error('Supabase is not configured')
+  const { data, error } = await client.rpc('apply_coverage_plan', {
+    p_company: company, p_actor: actor, p_monday: monday, p_zone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+    p_plan: plan.map(({ shift, employeeId }) => ({ shift_id: shift.id, employee_id: employeeId, expected: shift.updatedAt })),
+  })
+  if (error) throw error
+  if (!data?.audit || !data.notification || data.shifts?.length !== plan.length) throw new Error('Incomplete coverage receipt')
+  return { shifts: data.shifts.map(toShift) as Shift[], audit: toAudit(data.audit), notification: toNotification(data.notification) }
+}
 
 export async function recordClockEvent(company: string, employee: string, action: ClockAction, location: string | null, current?: TimeEntry) {
   const client = getSupabase()

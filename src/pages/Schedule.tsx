@@ -235,6 +235,9 @@ export default function Schedule() {
               Manage week <ChevronDown size={16} />
             </button>
             <div className={cn('flex-wrap items-center gap-2 sm:ml-auto sm:flex', showActions ? 'flex' : 'hidden')}>
+              <Button variant="outline" onClick={() => navigate('/planner?' + new URLSearchParams({ date, location }))}>
+                <Users size={16} /> Fill openings
+              </Button>
               <Button variant={builder ? 'primary' : 'outline'} aria-pressed={builder} onClick={() => setBuilding(!building)}>
                 <Wand2 size={16} /> Builder
               </Button>
