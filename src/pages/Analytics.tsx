@@ -20,12 +20,15 @@ import { DEPARTMENTS, EMPLOYEES, LOCATIONS } from '@/data/mock'
 import {
   coverage,
   getEmployee,
+  isScheduled,
+  scheduledOn,
   laborCost,
   shiftHours,
   shiftsOn,
 } from '@/data/selectors'
+import { includesDay } from '@/lib/leave'
 import { currency, formatHours, minutesToLabel } from '@/lib/utils'
-import { addDays, iso, shortDate, weekDates } from '@/lib/dates'
+import { addDays, shortDate, weekDates } from '@/lib/dates'
 import {
   coverageGaps,
   findDoubleBooks,
@@ -63,13 +66,14 @@ export default function Analytics() {
   const [range, setRange] = useState<'this' | 'next'>('this')
 
   const week = useMemo(() => weekDates(range === 'this' ? now : addDays(now, 7)), [now, range])
-  const today = iso(now)
+  const bookings = shifts.filter(isScheduled)
 
-  const weekShifts = shifts.filter((s) => s.employeeId && week.includes(s.date))
+  const weekShifts = bookings.filter((s) => week.includes(s.date))
   const scheduledHours = weekShifts.reduce((a, s) => a + shiftHours(s), 0)
   const weekCost = laborCost(weekShifts)
   const openCount = shifts.filter((s) => s.status === 'open' && week.includes(s.date)).length
-  const avgCoverage = LOCATIONS.reduce((a, l) => a + coverage(shifts, l.id, today), 0) / LOCATIONS.length
+  const weeklyCoverage = (id: string) => week.reduce((sum, date) => sum + coverage(weekShifts, id, date), 0) / week.length
+  const avgCoverage = LOCATIONS.reduce((a, l) => a + weeklyCoverage(l.id), 0) / Math.max(1,LOCATIONS.length)
 
   // Overtime risk: employees over 38h in the week
   const perEmp = new Map<string, number>()
@@ -78,10 +82,10 @@ export default function Analytics() {
 
   const hoursTrend = week.map((d) => ({
     day: new Date(`${d}T00:00`).toLocaleDateString('en-US', { weekday: 'short' }),
-    hours: Math.round(shiftsOn(shifts, d).filter((s) => s.employeeId).reduce((a, s) => a + shiftHours(s), 0)),
+    hours: Math.round(shiftsOn(weekShifts, d).reduce((a, s) => a + shiftHours(s), 0)),
   }))
 
-  const coverageByLoc = LOCATIONS.map((l) => ({ name: l.short, coverage: Math.round(coverage(shifts, l.id, today) * 100) }))
+  const coverageByLoc = LOCATIONS.map((l) => ({ name: l.short, coverage: Math.round(weeklyCoverage(l.id) * 100) }))
 
   const costByDept = DEPARTMENTS.filter((d) => d.key !== 'management').map((d) => ({
     name: d.name,
@@ -89,25 +93,28 @@ export default function Analytics() {
   }))
 
   const filled = weekShifts.length
-  const open = openCount
+  const open = openCount + shifts.filter((s) => s.status === 'pending' && week.includes(s.date)).length
   const statusData = [
     { name: 'Filled', value: filled, color: CHART.emerald },
-    { name: 'Open', value: open, color: CHART.amber },
+    { name: 'Unfilled', value: open, color: CHART.amber },
   ]
 
   const peak = Array.from({ length: 9 }, (_, i) => {
     const hour = 6 + i * 2
-    const count = shiftsOn(shifts, today).filter((s) => s.employeeId && s.start <= hour * 60 && s.end > hour * 60).length
+    const count = Math.max(...week.map((date) => scheduledOn(bookings, date).filter((s) => {
+      const minute = (date === s.date ? 0 : 1440) + hour * 60
+      return s.start <= minute && s.end > minute
+    }).length))
     return { hour: `${hour}:00`, staff: count }
   })
 
   const leaveByType = ['annual', 'sick', 'personal', 'study', 'other'].map((t) => ({
     name: t[0].toUpperCase() + t.slice(1),
-    days: leaves.filter((l) => l.type === t).reduce((a, l) => a + l.days, 0),
+    days: leaves.filter((l) => l.type === t && l.status === 'approved').reduce((a, l) => a + week.filter((d) => includesDay(l,d)).length, 0),
   }))
 
   const staffing = useMemo(() => {
-    const weekShiftsAll = shifts.filter((s) => week.includes(s.date))
+    const weekShiftsAll = shifts.filter((s) => isScheduled(s) && week.includes(s.date))
     const doubles = findDoubleBooks(weekShiftsAll).sort((a, b) => b.overlapMin - a.overlapMin)
     const ot = overtimeFlags(weekShiftsAll, EMPLOYEES, week)
     const gaps = week.flatMap((d) => coverageGaps(weekShiftsAll, LOCATIONS, d))
@@ -215,7 +222,7 @@ export default function Analytics() {
           </ResponsiveContainer>
         </ChartCard>
 
-        <ChartCard title="Coverage by location" subtitle="Staffed vs target, today">
+        <ChartCard title="Coverage by location" subtitle="Weekly average of daily staffing vs target">
           <ResponsiveContainer width="100%" height={240}>
             <BarChart data={coverageByLoc} margin={{ top: 8, right: 8, bottom: 0, left: -18 }}>
               <CartesianGrid strokeDasharray="3 3" stroke={GRID} vertical={false} />
@@ -243,7 +250,7 @@ export default function Analytics() {
           </ResponsiveContainer>
         </ChartCard>
 
-        <ChartCard title="Shift fill rate" subtitle="Filled vs open this week">
+        <ChartCard title="Shift fill rate" subtitle="Filled vs unfilled this week">
           <div className="flex items-center gap-4">
             <ResponsiveContainer width="55%" height={220}>
               <PieChart>
@@ -255,16 +262,16 @@ export default function Analytics() {
             </ResponsiveContainer>
             <div className="space-y-3">
               <Legend2 color={CHART.emerald} label="Filled" value={filled} />
-              <Legend2 color={CHART.amber} label="Open" value={open} />
+              <Legend2 color={CHART.amber} label="Unfilled" value={open} />
               <div className="rounded-xl bg-secondary/40 p-3">
                 <p className="text-2xl font-bold tabular">{Math.round((filled / (filled + open || 1)) * 100)}%</p>
-                <p className="text-xs text-muted-foreground">acceptance rate</p>
+                <p className="text-xs text-muted-foreground">fill rate</p>
               </div>
             </div>
           </div>
         </ChartCard>
 
-        <ChartCard title="Peak staffing" subtitle="Headcount by hour, today">
+        <ChartCard title="Peak staffing" subtitle="Highest scheduled headcount by hour in this week">
           <ResponsiveContainer width="100%" height={240}>
             <BarChart data={peak} margin={{ top: 8, right: 8, bottom: 0, left: -18 }}>
               <CartesianGrid strokeDasharray="3 3" stroke={GRID} vertical={false} />
@@ -276,7 +283,7 @@ export default function Analytics() {
           </ResponsiveContainer>
         </ChartCard>
 
-        <ChartCard title="Leave requests" subtitle="Days requested by type">
+        <ChartCard title="Approved time off" subtitle="Calendar days in the selected week">
           <ResponsiveContainer width="100%" height={240}>
             <BarChart data={leaveByType} margin={{ top: 8, right: 8, bottom: 0, left: -18 }}>
               <CartesianGrid strokeDasharray="3 3" stroke={GRID} vertical={false} />

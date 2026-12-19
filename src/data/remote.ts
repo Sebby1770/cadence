@@ -1,3 +1,4 @@
+import type { LeaveCommand, LeaveReceipt } from '@/lib/leave'
 import type { Assignment } from '@/lib/coverage'
 import type { TimeEntry, ClockAction } from '@/lib/timeClock'
 import type { RosterAction, RosterChanges } from '@/lib/rosterWeek'
@@ -362,6 +363,22 @@ export async function joinCompany(code: string): Promise<Company | null> {
 }
 
 /** The database commits the shift, notification and audit entry together. */
+export async function manageLeave(company: string, actor: string, command: LeaveCommand): Promise<LeaveReceipt> {
+  const client = getSupabase()
+  if (!client) throw new Error('Supabase is not configured')
+  const { data, error } = await client.rpc('manage_leave', {
+    p_company: company, p_actor: actor, p_action: command.action, p_zone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+    p_request: command.action === 'request' ? command.input : command.request,
+    p_review: command.action === 'approve' ? command.releases.map(({ shift, cover }) => ({
+      id: shift.id, status: shift.status, expected: shift.updatedAt, cover,
+    })) : [],
+  })
+  if (error) throw error
+  if (!data?.request || !data.audit?.length || !data.notifications?.length) throw new Error('Invalid leave receipt')
+  return { request: toLeave(data.request), shifts: data.shifts.map(toShift), swaps: data.swaps.map(toSwap),
+    audit: data.audit.map(toAudit), notifications: data.notifications.map(toNotification) }
+}
+
 export async function managePickup(
   companyId: string, shiftId: string, employeeId: string, actorId: string, action: PickupAction,
 ): Promise<PickupResult> {
@@ -375,6 +392,7 @@ export async function managePickup(
     p_action: action,
     p_time_zone: Intl.DateTimeFormat().resolvedOptions().timeZone,
   })
+  if (error?.code === '23P01') return { issue: pickupMessages.leave }
   if (error) throw error
   if (!data || (!data.shift && !data.issue)) throw new Error('Invalid shift pickup response')
   return {
@@ -461,19 +479,6 @@ export const remote = {
     const supabase = getSupabase()
     if (!supabase) return
     log('updateSwap', (await supabase.from('swap_requests').update({ status }).eq('id', id)).error)
-  },
-  insertLeave: async (row: LeaveRequest) => {
-    const supabase = getSupabase()
-    if (!supabase) return
-    log('insertLeave', (await supabase.from('leave_requests').insert({
-      id: row.id, employee_id: row.employeeId, type: row.type, start_date: row.start, end_date: row.end,
-      status: row.status, reason: row.reason, created_at: row.createdAt, days: row.days, company_id: activeCompany,
-    })).error)
-  },
-  updateLeave: async (id: string, status: LeaveRequest['status']) => {
-    const supabase = getSupabase()
-    if (!supabase) return
-    log('updateLeave', (await supabase.from('leave_requests').update({ status }).eq('id', id)).error)
   },
   insertNotification: async (row: AppNotification) => {
     const supabase = getSupabase()

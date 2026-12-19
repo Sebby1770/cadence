@@ -83,6 +83,7 @@ function FilterSelect({
 
 export default function Marketplace() {
   const shifts = useStore((s) => s.shifts)
+  const leaves = useStore((s) => s.leaves)
   const me = useStore((s) => s.currentUserId)
   const role = useStore((s) => s.role)
   const canReview = role !== 'employee' && ['manager', 'admin'].includes(getEmployee(me)?.role ?? '')
@@ -119,7 +120,7 @@ export default function Marketplace() {
       .filter((s) => {
         if (department && department !== s.departmentId) return false
         if (location && location !== s.locationId) return false
-        if (view === 'open' && fitOnly && pickupIssue(s, myShifts, me, now)) return false
+        if (view === 'open' && fitOnly && pickupIssue(s, myShifts, me, now, leaves)) return false
         const searchFields = [
           positionName(s.positionId),
           locationName(s.locationId),
@@ -134,7 +135,7 @@ export default function Marketplace() {
         if (sort === 'near') return (a.distanceMi ?? Infinity) - (b.distanceMi ?? Infinity) || byStart(a, b)
         return byStart(a, b)
       })
-  }, [list, department, location, view, fitOnly, myShifts, me, now, query, sort])
+  }, [list, department, location, view, fitOnly, myShifts, me, now, leaves, query, sort])
   const hasFilters = Boolean(query || department || location || fitOnly)
 
   const reset = () => {
@@ -339,7 +340,7 @@ export default function Marketplace() {
                   <ShiftCard
                     shift={shift}
                     view={view}
-                    issue={view === 'open' ? pickupIssue(shift, myShifts, me, now) : null}
+                    issue={view === 'open' ? pickupIssue(shift, myShifts, me, now, leaves) : null}
                     onOpen={() => showDetail(shift)}
                   />
                 </li>

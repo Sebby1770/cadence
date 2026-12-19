@@ -15,6 +15,16 @@ npm run dev
 
 Open the address Vite prints, usually http://localhost:5173. Without Supabase credentials, Cadence opens the fictional Cadence Coffee Co. roster. The workspace picker lets you create another sample company. Each company's roster, requests, and running clock are kept separately. Demo edits survive a reload in the same browser tab.
 
+## See the staffing impact of time off
+
+**Staffing outlook** on the team dashboard looks seven days ahead from today. Turn on **Include pending time off** to see which scheduled shifts could lose cover alongside existing openings and pending pickups. Select a day to inspect the shifts and jump to the relevant request or planner. The preview leaves the roster untouched. An overnight shift counts once, on its starting day.
+
+![Team time off calendar with a review queue and upcoming absences](docs/time-off.webp)
+
+- In **Time off**, pick a date to see who has applied or been approved. **My leave** shows your own requests. You can preview affected shifts before requesting time off and withdraw a pending request. Dates are inclusive. Cadence does not track accrued leave balances.
+- In **Team**, open another employee's pending request. **Suggest cover** checks availability, skills, weekly hours, clashes across locations, and pending and approved leave. Review each suggestion, choose another eligible person, or reopen the shift for pickup. A manager cannot approve their own request.
+- Confirming approval changes only shifts that have yet to start. An overlapping overnight shift is handled in full. Drafts stay unpublished and lose their assignment. Pending pickups reopen, and pending swaps for the affected shifts close. Declining or withdrawing leaves bookings alone.
+
 ## Plan a week
 
 Managers land on **Team overview**. Pick a location, week and day to explore staffing. The chart legend filters the chart and day list. Unfilled shifts include pending pickup requests. Paid hours and estimated labour include assigned shifts and deduct unpaid breaks. **My week** opens the personal dashboard.
@@ -96,7 +106,9 @@ npm run seed:apply
 
 These commands assume the Data API exposes the public schema and the demo roles have table privileges. Projects configured with explicit API grants need those grants on the demo tables before seeding.
 
-For an existing connected demo, apply pending migrations with `supabase db push`. The [coverage plan migration](supabase/migrations/20261217000100_coverage_plan.sql) enables publishing a reviewed plan as a single transaction. If any selected shift changed or a person is no longer eligible, the transaction rolls back. Refresh the workspace before building a new plan. The [time entries migration](supabase/migrations/20261214000100_time_entries.sql) enables the shared clock. Finish any old browser-only timers before upgrading a connected demo. They are not imported into the database. Scheduling remains available while the clock migration is pending.
+For an existing connected demo, apply pending migrations with `supabase db push`. Apply the [leave management migration](supabase/migrations/20261220000100_leave_management.sql) before using the updated time off screen. Existing demos do not need reseeding. The database checks the roster again and saves the decision, reassignments, notifications and activity together. If a shift has changed, reopen the request and review it again.
+
+The [coverage plan migration](supabase/migrations/20261217000100_coverage_plan.sql) enables publishing a reviewed plan as a single transaction. If any selected shift changed or a person is no longer eligible, the transaction rolls back. Refresh the workspace before building a new plan. The [time entries migration](supabase/migrations/20261214000100_time_entries.sql) enables the shared clock. Finish any old browser-only timers before upgrading a connected demo. They are not imported into the database. Scheduling remains available while the clock migration is pending.
 
 The roster migration adds transactional draft editing, removal and reviewed publishing. Each successful change creates an activity entry. The availability trigger checks working hours, date and location lists, and workspace membership of locations on new writes. Existing rows are left in place. The editor uses your local date to reject new days off in the past. The database also rejects newly added dates that have already passed in every time zone.
 
@@ -114,7 +126,7 @@ For local Supabase development, `npm run seed:generate` regenerates `supabase/se
 ## Development and verification
 
 ```sh
-npm test         # Staffing, pickup decisions, time tracking, workspace lifecycle
+npm test         # Staffing, leave, pickup decisions, time tracking, workspace lifecycle
 npm run lint     # TypeScript checks
 npm run build    # Type-check and build the production client
 npm run preview  # Serve the production build

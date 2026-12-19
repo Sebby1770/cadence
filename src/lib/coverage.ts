@@ -65,7 +65,8 @@ export function coverageIndex(data: Omit<PlanningData, 'now'>) {
       if (availabilityBlock(shift, employee)) return reject('Unavailable')
       const other = plan.filter((p) => p.employeeId === id && p.shift.id !== shift.id)
       if (bookings.get(id)?.some((s) => overlapMinutes(s, shift)) || other.some((p) => overlapMinutes(p.shift, shift))) return reject('Already booked')
-      const before = (minutes.get(id) ?? 0) + other.reduce((sum, p) => sum + paid(p.shift), 0)
+      const before = (minutes.get(id) ?? 0) + other.reduce((sum, p) =>
+        sum + (p.shift.date >= data.monday && Date.parse(p.shift.date) < next ? paid(p.shift) : 0), 0)
       const after = before + paid(shift)
       if (after > a.max * 60) return reject('Weekly limit')
       const local = employee.homeLocationId === shift.locationId || a.preferredLocationIds.includes(shift.locationId)

@@ -1,3 +1,5 @@
+import { changed, decisionIssue, demoLeave, leaveIssue, leaveTitles, type LeaveCommand, type LeaveInput } from '@/lib/leave'
+import { iso } from '@/lib/dates'
 import { coverageIssue, stalePlan, type Assignment } from '@/lib/coverage'
 import { create } from 'zustand'
 import { persist, createJSONStorage } from 'zustand/middleware'
@@ -19,7 +21,7 @@ import { activeEntry, clockFrom, clockLabels, restoreClock, tickEntry, type Cloc
 import { draftIssue } from '@/lib/shiftDraft'
 import { availabilityIssue } from '@/lib/availability'
 import { changeDemoWeek, isRosterMonday, type RosterAction, type RosterChanges } from '@/lib/rosterWeek'
-import { pickupIssue, pickupMessages, reviewIssue, type PickupAction, type PickupResult } from '@/lib/pickup'
+import { onLeave, pickupIssue, pickupMessages, reviewIssue, type PickupAction, type PickupResult } from '@/lib/pickup'
 import { demoSession, saveDemoWorkspace, type DemoWorkspace } from './demoSession'
 import { isSupabaseEnabled } from '@/lib/supabase'
 import {
@@ -30,6 +32,7 @@ import {
   fetchOperational,
   fetchReference,
   commitCoverage,
+  manageLeave,
   managePickup,
   recordClockEvent,
   manageRosterWeek,
@@ -50,7 +53,6 @@ import type {
   ChatThread,
   Company,
   LeaveRequest,
-  LeaveType,
   NotificationKind,
   Recognition,
   Role,
@@ -119,9 +121,9 @@ interface StoreState {
   approveSwap: (swapId: string) => void
   declineSwap: (swapId: string) => void
 
-  requestLeave: (input: { type: LeaveType; start: string; end: string; reason: string; days: number }) => void
-  approveLeave: (id: string) => void
-  declineLeave: (id: string) => void
+  leaveSaving: boolean
+  requestLeave: (input: LeaveInput) => Promise<string | null>
+  submitLeave: (command: LeaveCommand) => Promise<string | null>
 
   notify: (n: { kind: NotificationKind; title: string; body: string; actorId?: string }) => void
   markRead: (id: string) => void
@@ -189,8 +191,8 @@ export const useStore = create<StoreState>()(
           }
           if (!reviewing && shift?.status === 'pending' && shift.employeeId === employeeId) return true
           const issue = reviewing
-            ? reviewIssue(shift, shifts, employeeId, action === 'approve')
-            : pickupIssue(shift, shifts, employeeId)
+            ? reviewIssue(shift, shifts, employeeId, action === 'approve', new Date(), get().leaves)
+            : pickupIssue(shift, shifts, employeeId, new Date(), get().leaves)
           if (!shift || issue) {
             get().addToast({ title: issue ?? pickupMessages.unavailable, kind: 'error' })
             return false
@@ -328,7 +330,7 @@ export const useStore = create<StoreState>()(
         setReferenceData(reference)
         setActiveCompany(company.id)
         set({
-          ...data, companies, applyingCoverage: false, availabilitySaving: false, currentUserId: user.id, activeCompanyId: company.id, hydrated: true, loadError: null,
+          ...data, companies, leaveSaving: false, applyingCoverage: false, availabilitySaving: false, currentUserId: user.id, activeCompanyId: company.id, hydrated: true, loadError: null,
           timeEntries, clock: clockFrom(activeEntry(timeEntries, user.id)), clockSaving: false,
           clockUnavailable: data.clockUnavailable ?? get().clockUnavailable,
         })
@@ -576,6 +578,15 @@ export const useStore = create<StoreState>()(
         respondToSwap: (swapId, accept) => {
           const me = get().currentUserId
           const swap = get().swaps.find((x) => x.id === swapId)
+          const shift = get().shifts.find((s) => s.id === swap?.shiftId)
+          if (!swap || swap.status !== 'pending' || !shift || shift.employeeId !== swap.fromEmployeeId) {
+            get().addToast({ title: 'This offer has changed.', kind: 'error' })
+            return
+          }
+          if (accept && onLeave(shift, me, get().leaves)) {
+            get().addToast({ title: pickupMessages.leave, kind: 'error' })
+            return
+          }
           const status = accept ? 'approved' : 'declined'
           set((s) => ({
             swaps: s.swaps.map((x) => (x.id === swapId ? { ...x, status } : x)),
@@ -634,24 +645,52 @@ export const useStore = create<StoreState>()(
           return null
         },
 
-        requestLeave: (input) => {
-          const row: LeaveRequest = { id: uid('lr'), employeeId: get().currentUserId, status: 'pending', createdAt: new Date().toISOString(), ...input }
-          set((s) => ({ leaves: [row, ...s.leaves] }))
-          get().addToast({ title: 'Leave request submitted', description: 'You’ll be notified once it’s reviewed.', kind: 'success' })
-          remote.insertLeave(row)
-          logAudit('leave.request', 'leave', row.id, `Requested ${input.type} leave (${input.days}d)`)
-        },
-        approveLeave: (id) => {
-          set((s) => ({ leaves: s.leaves.map((l) => (l.id === id ? { ...l, status: 'approved' } : l)) }))
-          get().addToast({ title: 'Leave approved', kind: 'success' })
-          remote.updateLeave(id, 'approved')
-          logAudit('leave.resolve', 'leave', id, 'Approved a leave request')
-        },
-        declineLeave: (id) => {
-          set((s) => ({ leaves: s.leaves.map((l) => (l.id === id ? { ...l, status: 'declined' } : l)) }))
-          get().addToast({ title: 'Leave declined', kind: 'info' })
-          remote.updateLeave(id, 'declined')
-          logAudit('leave.resolve', 'leave', id, 'Declined a leave request')
+        leaveSaving: false,
+        requestLeave: (input) => get().submitLeave({ action: 'request', input }),
+        submitLeave: async (command) => {
+          const { activeCompanyId: company, currentUserId: actor, role, backend, shifts, leaves, swaps, hydrated, leaveSaving } = get()
+          const person = getEmployee(actor)
+          if (!person || !hydrated) return 'Wait for the roster to load.'
+          if (leaveSaving) return 'Already saving a request.'
+          const manager = role !== 'employee' && person.role !== 'employee'
+          const now = new Date()
+          const issue = command.action === 'request'
+            ? leaveIssue(command.input, actor, leaves, iso(now))
+            : decisionIssue(command, actor, manager, getReferenceData().employees, shifts, leaves, now)
+          if (issue) return issue
+          const version = workspaceVersion
+          set({ leaveSaving: true })
+          try {
+            const receipt = backend === 'supabase' ? await manageLeave(company, actor, command) : demoLeave(command, company, actor, swaps, uid)
+            if (version !== workspaceVersion) return 'Workspace changed.'
+            if (backend === 'supabase') ++refreshVersion
+            const current = get()
+            const changes = new Map(receipt.shifts.map((s) => [s.id, s]))
+            const updates = new Map(receipt.swaps.map((s) => [s.id, s]))
+            const next = {
+              shifts: current.shifts.map((s) => changes.get(s.id) ?? s),
+              swaps: current.swaps.map((s) => updates.get(s.id) ?? s),
+              leaves: [receipt.request, ...current.leaves.filter((l) => l.id !== receipt.request.id)],
+              notifications: [...receipt.notifications, ...current.notifications.filter((n) => !receipt.notifications.some((r) => n.id === r.id))],
+              audit: [...receipt.audit, ...current.audit.filter((a) => !receipt.audit.some((r) => a.id === r.id))].slice(0, 200),
+            }
+            if (backend === 'mock') saveDemoWorkspace({ ...demoSession.workspaces[company], ...next }, true)
+            set(next)
+            get().addToast({ title: leaveTitles[command.action], kind: 'success' })
+            return null
+          } catch (error) {
+            if (version !== workspaceVersion) return 'Workspace changed.'
+            if (backend === 'mock') return 'Couldn’t save changes. Check browser storage.'
+            const code = (error as { code?: string })?.code
+            if (code === 'PGRST202' || code === '42883') return 'Apply the leave management migration in Supabase before saving.'
+            await refreshOps()
+            if (code === '40001') return changed
+            if (code === '23P01') return 'The dates or cover assignments conflict. Refresh the workspace to review availability.'
+            if (code === '42501') return 'You cannot make this change for this employee.'
+            return 'Couldn’t confirm this change. Check the latest roster before trying again.'
+          } finally {
+            if (version === workspaceVersion) set({ leaveSaving: false })
+          }
         },
 
         notify: (n) => {

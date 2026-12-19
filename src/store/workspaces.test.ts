@@ -51,7 +51,7 @@ describe('demo workspace lifecycle', () => {
     const locationId = state().shifts[0].locationId
     const starterUser = state().currentUserId
     state().clockIn(locationId)
-    state().requestLeave({ type: 'annual', days: 1, start: '2030-04-12', end: '2030-04-12', reason: 'Elm leave' })
+    await state().requestLeave({ type: 'annual', start: '2030-04-12', end: '2030-04-12', reason: 'Elm leave' })
     const leave = state().leaves[0]
     expect(leave.employeeId).toBe(starterUser)
 
@@ -424,5 +424,54 @@ describe('coverage submissions', () => {
     function companyAudit() {
       return { id: 'late', companyId: 'North', actorId: actor.id, action: 'shift.coverage', entity: 'roster', entityId: monday, summary: '', createdAt: '' }
     }
+  })
+})
+
+describe('leave decisions', () => {
+  it('persists leave and roster changes together and recovers from a failed save', async () => {
+    const state = (await import('./useStore')).useStore.getState
+    const { affectedShifts } = await import('@/lib/leave')
+    await state().hydrate()
+    const request = state().leaves.find((l) => l.id === 'lr1')!
+    const before = state().shifts
+    const releases = affectedShifts(request, before, new Date()).map((shift) => ({ shift, cover: null }))
+    expect(releases.length).toBeGreaterThan(0)
+    const approve = () => state().submitLeave({ action: 'approve', request, releases })
+    const storage = vi.spyOn(sessionStorage, 'setItem').mockImplementation(() => { throw new Error('Full') })
+    expect(await approve()).toMatch(/storage/)
+    expect(state().shifts).toEqual(before)
+    expect(state().leaves).toContainEqual(request)
+    storage.mockRestore()
+    expect(await approve()).toBeNull()
+    expect(await approve()).toBeTruthy()
+    vi.resetModules()
+    const reload = (await import('./useStore')).useStore.getState
+    await reload().hydrate()
+    expect(reload().leaves[0]).toMatchObject({ id: request.id, status: 'approved' })
+    for (const { shift } of releases) {
+      expect(reload().shifts.find((s) => s.id === shift.id)).toMatchObject({
+        employeeId: null, status: shift.status === 'draft' ? 'draft' : 'open',
+      })
+    }
+  })
+
+  it('prevents duplicate submissions and ignores receipts from another workspace', async () => {
+    const { state } = await setupLiveWorkspaces()
+    await state().hydrate()
+    const remote = await import('@/data/remote')
+    const pending = deferred<Awaited<ReturnType<typeof remote.manageLeave>>>()
+    const save = vi.spyOn(remote, 'manageLeave').mockReturnValue(pending.promise)
+    const input = { type: 'annual' as const, start: '2030-04-15', end: '2030-04-15', reason: '' }
+    const employeeId = state().currentUserId
+    const submitted = state().requestLeave(input)
+    expect(await state().requestLeave(input)).toMatch(/saving/)
+    expect(save).toHaveBeenCalledTimes(1)
+    await state().switchCompany('East')
+    pending.resolve({
+      request: { ...input, employeeId, id: 'north-only', status: 'pending', days: 1, createdAt: new Date().toISOString() },
+      shifts: [], swaps: [], notifications: [], audit: [],
+    })
+    expect(await submitted).toMatch(/changed/)
+    expect(state()).toMatchObject({ activeCompanyId: 'East', leaveSaving: false, leaves: [] })
   })
 })

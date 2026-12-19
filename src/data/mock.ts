@@ -426,11 +426,11 @@ export const SWAP_REQUESTS: SwapRequest[] = [
 ]
 
 export const LEAVE_REQUESTS: LeaveRequest[] = [
-  { id: 'lr1', employeeId: 'e5', type: 'annual', start: ahead(12), end: ahead(19), status: 'pending', reason: 'Family trip to Oregon.', createdAt: ago(20), days: 6 },
-  { id: 'lr2', employeeId: 'e9', type: 'sick', start: ahead(1), end: ahead(1), status: 'pending', reason: 'Doctor’s appointment.', createdAt: ago(5), days: 1 },
-  { id: 'lr3', employeeId: 'e12', type: 'study', start: ahead(4), end: ahead(5), status: 'pending', reason: 'Exams.', createdAt: ago(30), days: 2 },
+  { id: 'lr1', employeeId: 'e5', type: 'annual', start: ahead(1), end: ahead(5), status: 'pending', reason: 'Family trip to Oregon.', createdAt: ago(20), days: 5 },
+  { id: 'lr2', employeeId: 'e9', type: 'sick', start: ahead(2), end: ahead(2), status: 'pending', reason: 'Doctor’s appointment.', createdAt: ago(5), days: 1 },
+  { id: 'lr3', employeeId: 'e12', type: 'study', start: ahead(3), end: ahead(4), status: 'pending', reason: 'Exams.', createdAt: ago(30), days: 2 },
   { id: 'lr4', employeeId: 'e20', type: 'personal', start: ahead(-2), end: ahead(-2), status: 'approved', reason: 'Moving apartments.', createdAt: ago(72), days: 1 },
-  { id: 'lr5', employeeId: 'e7', type: 'annual', start: ahead(25), end: ahead(32), status: 'approved', reason: 'Vacation.', createdAt: ago(120), days: 6 },
+  { id: 'lr5', employeeId: 'e7', type: 'annual', start: ahead(20), end: ahead(25), status: 'approved', reason: 'Vacation.', createdAt: ago(120), days: 6 },
 ]
 
 export const NOTIFICATIONS: AppNotification[] = [

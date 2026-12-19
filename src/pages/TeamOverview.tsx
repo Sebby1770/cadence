@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { ArrowUpRight, ArrowRight, CalendarDays, CalendarPlus, WandSparkles, ChevronLeft, ChevronRight, Clock3, Plus, Repeat2, ShoppingBag } from 'lucide-react'
 import { Avatar } from '@/components/ui'
+import { StaffingOutlook } from '@/components/schedule/StaffingOutlook'
 import { ShiftEditor } from '@/components/schedule/ShiftEditor'
 import { shiftRange } from '@/components/shared/ShiftBits'
 import { LOCATIONS } from '@/data/mock'
@@ -65,6 +66,7 @@ export function TeamOverview({ now, greeting }: { now: Date; greeting: string })
         <button onClick={() => setCreating(true)}><Plus size={17} /> New shift</button>
       </div>
     </section>
+    <StaffingOutlook now={now} location={location} />
     <div className="team-grid">
       <div className="dash-stack">
         <section className="dash-panel overview-chart">

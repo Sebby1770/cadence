@@ -23,6 +23,7 @@ interface PickupDialogProps {
 
 export function PickupDialog({ shiftId, reviewerFor, onClose }: PickupDialogProps) {
   const shifts = useStore((s) => s.shifts)
+  const leaves = useStore((s) => s.leaves)
   const currentUserId = useStore((s) => s.currentUserId)
   const role = useStore((s) => s.role)
   const pickUpShift = useStore((s) => s.pickUpShift)
@@ -55,8 +56,8 @@ export function PickupDialog({ shiftId, reviewerFor, onClose }: PickupDialogProp
   const skills = new Set(employee?.skills.map((skill) => skill.trim().toLowerCase()))
   const location = getLocation(shift.locationId)
   const rate = getPosition(shift.positionId)?.rate
-  const assignmentIssue = pickupIssue(shift, shifts, currentUserId, now)
-  const approvalIssue = reviewerFor ? reviewIssue(shift, shifts, reviewerFor, true, now) : null
+  const assignmentIssue = pickupIssue(shift, shifts, currentUserId, now, leaves)
+  const approvalIssue = reviewerFor ? reviewIssue(shift, shifts, reviewerFor, true, now, leaves) : null
   const problem = reviewing ? approvalIssue : requestedByMe ? null : assignmentIssue
 
   const submit = async (approve?: boolean) => {

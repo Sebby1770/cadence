@@ -118,7 +118,7 @@ export interface LeaveRequest {
   type: LeaveType
   start: string
   end: string
-  status: 'pending' | 'approved' | 'declined'
+  status: 'pending' | 'approved' | 'declined' | 'withdrawn'
   reason: string
   createdAt: string
   days: number

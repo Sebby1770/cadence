@@ -60,7 +60,7 @@ export const NAV: NavGroup[] = [
     label: 'Personal',
     items: [
       { to: '/availability', label: 'Availability', icon: CalendarClock },
-      { to: '/leave', label: 'Leave', icon: Plane },
+      { to: '/leave', label: 'Time off', icon: Plane },
       { to: '/clock', label: 'Time clock', icon: Timer },
       { to: '/notifications', label: 'Notifications', icon: Bell, badgeKey: 'notifications' },
       { to: '/profile', label: 'Profile', icon: User, bottom: true },
