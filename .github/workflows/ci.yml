@@ -68,3 +68,5 @@ jobs:
         run: psql -v ON_ERROR_STOP=1 -f scripts/tests/coverage.sql
       - name: Verify leave decisions and replacement bookings
         run: psql -v ON_ERROR_STOP=1 -f scripts/tests/leave-management.sql
+      - name: Verify shift exchanges and competing offers
+        run: psql -v ON_ERROR_STOP=1 -f scripts/tests/exchange.sql

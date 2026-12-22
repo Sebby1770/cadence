@@ -1,3 +1,4 @@
+import type { ExchangeCommand, ExchangeReceipt } from '@/lib/exchange'
 import type { LeaveCommand, LeaveReceipt } from '@/lib/leave'
 import type { Assignment } from '@/lib/coverage'
 import type { TimeEntry, ClockAction } from '@/lib/timeClock'
@@ -53,6 +54,9 @@ const toShift = (r: any): Shift => ({
 const toSwap = (r: any): SwapRequest => ({
   id: r.id,
   shiftId: r.shift_id,
+  returnShiftId: r.return_shift_id ?? undefined,
+  offeredVersion: r.offered_version ?? undefined,
+  returnVersion: r.return_version ?? undefined,
   fromEmployeeId: r.from_employee_id,
   toEmployeeId: r.to_employee_id,
   kind: r.kind,
@@ -363,6 +367,18 @@ export async function joinCompany(code: string): Promise<Company | null> {
 }
 
 /** The database commits the shift, notification and audit entry together. */
+export async function manageExchange(company: string, command: ExchangeCommand): Promise<ExchangeReceipt> {
+  const client = getSupabase()
+  if (!client) throw new Error('Supabase is not configured')
+  const { data, error } = await client.rpc('manage_exchange', {
+    p_company: company, p_actor: command.actor, p_action: command.action,
+    p_zone: Intl.DateTimeFormat().resolvedOptions().timeZone, p_offer: command.offer,
+  })
+  if (error) throw error
+  if (!data?.swaps?.length || !data.audit || !data.notification) throw new Error('Invalid exchange receipt')
+  return { swaps: data.swaps.map(toSwap), shifts: data.shifts.map(toShift), audit: toAudit(data.audit), notification: toNotification(data.notification) }
+}
+
 export async function manageLeave(company: string, actor: string, command: LeaveCommand): Promise<LeaveReceipt> {
   const client = getSupabase()
   if (!client) throw new Error('Supabase is not configured')
@@ -466,19 +482,6 @@ export const remote = {
     const supabase = getSupabase()
     if (!supabase) return
     log('updateShift', (await supabase.from('shifts').update(patch).eq('id', id)).error)
-  },
-  insertSwap: async (row: SwapRequest) => {
-    const supabase = getSupabase()
-    if (!supabase) return
-    log('insertSwap', (await supabase.from('swap_requests').insert({
-      id: row.id, shift_id: row.shiftId, from_employee_id: row.fromEmployeeId, to_employee_id: row.toEmployeeId,
-      kind: row.kind, status: row.status, created_at: row.createdAt, message: row.message ?? null, company_id: activeCompany,
-    })).error)
-  },
-  updateSwap: async (id: string, status: SwapRequest['status']) => {
-    const supabase = getSupabase()
-    if (!supabase) return
-    log('updateSwap', (await supabase.from('swap_requests').update({ status }).eq('id', id)).error)
   },
   insertNotification: async (row: AppNotification) => {
     const supabase = getSupabase()

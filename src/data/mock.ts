@@ -193,6 +193,9 @@ export let EMPLOYEES: Employee[] = ROSTER.map((seed, i): Employee => {
   for (const skill of [coreSkills[departmentId], specialistSkill[positionId]]) {
     if (skill && !skills.includes(skill)) skills.push(skill)
   }
+  if (departmentId === 'd-mgmt') {
+    for (const skill of ['Opening','Closing']) if (!skills.includes(skill)) skills.push(skill)
+  }
   const certs = pick(CERTS, `${id}-ce`, 1 + Math.floor(r('nce') * 2))
   const badges = pick(BADGES.map((b) => b.id), `${id}-bd`, 2 + Math.floor(r('nbd') * 3))
   const imgIndex = ((i * 3 + 7) % 70) + 1
@@ -200,7 +203,7 @@ export let EMPLOYEES: Employee[] = ROSTER.map((seed, i): Employee => {
   const windows: Record<number, [number, number] | null> = {}
   for (let d = 0; d < 7; d++) {
     const off = r(`day-${d}`) < 0.18
-    windows[d] = off ? null : i % 2 === 0 ? [360, 1140] : [540, 1380]
+    windows[d] = departmentId === 'd-mgmt' ? [360,1320] : off ? null : i % 2 === 0 ? [360, 1140] : [540, 1380]
   }
 
   return {
@@ -379,6 +382,17 @@ for (let day = 0; day < RANGE_DAYS; day++) {
       breakMin: 30,
     })
   }
+
+  // Alternate the early and late leads without changing existing roster IDs.
+  if ([0,2,4,6].includes(dow)) {
+    const early = dow === 2 || dow === 6
+    shifts.push({
+      id: 'lead-' + dateStr, date: dateStr, employeeId: early ? 'e2' : 'e3',
+      positionId: 'p-lead', departmentId: 'd-mgmt', locationId: early ? 'l-marina' : 'l-uptown',
+      status: 'published', requiredSkills: ['Opening','Closing'], breakMin: 30,
+      start: early ? 360 : 600, end: early ? 840 : 1020,
+    })
+  }
 }
 
 export const SHIFTS: Shift[] = shifts
@@ -392,28 +406,29 @@ const ago = (h: number) => new Date(now.getTime() - h * 3600_000).toISOString()
 const ahead = (d: number) => isoDate(addDays(now, d))
 
 const openShifts = SHIFTS.filter((s) => s.status === 'open')
+const kitchenOffer = SHIFTS.find((s) => s.employeeId && s.departmentId === 'd-kitchen' && s.date > ahead(0))
 
 export const SWAP_REQUESTS: SwapRequest[] = [
   {
     id: 'sw1',
-    shiftId: SHIFTS.find((s) => s.employeeId === 'e4')?.id ?? SHIFTS[0].id,
-    fromEmployeeId: 'e4',
-    toEmployeeId: 'e6',
-    kind: 'swap',
+    shiftId: SHIFTS.find((s) => s.employeeId === 'e2' && s.date > ahead(1))!.id,
+    fromEmployeeId: 'e2',
+    toEmployeeId: CURRENT_USER_ID,
+    kind: 'offer-selected',
     status: 'pending',
     createdAt: ago(3),
-    message: 'Any chance you can take my Friday close? I’ll owe you one ☕',
+    message: 'Can you take the morning at Marina? I have an appointment.',
   },
-  {
+  ...(kitchenOffer?.employeeId ? [{
     id: 'sw2',
-    shiftId: SHIFTS.find((s) => s.employeeId === 'e13')?.id ?? SHIFTS[1].id,
-    fromEmployeeId: 'e13',
+    shiftId: kitchenOffer.id,
+    fromEmployeeId: kitchenOffer.employeeId,
     toEmployeeId: null,
     kind: 'offer-all',
     status: 'pending',
     createdAt: ago(9),
-    message: 'Offering my Saturday prep shift — first come first served.',
-  },
+    message: 'Could someone cover my kitchen shift?',
+  } satisfies SwapRequest] : []),
   {
     id: 'sw3',
     shiftId: SHIFTS.find((s) => s.employeeId === 'e16')?.id ?? SHIFTS[2].id,
@@ -434,7 +449,7 @@ export const LEAVE_REQUESTS: LeaveRequest[] = [
 ]
 
 export const NOTIFICATIONS: AppNotification[] = [
-  { id: 'n1', kind: 'swap', title: 'Swap request from Aisha', body: 'Aisha Khan wants to swap her Friday close with you.', createdAt: ago(3), read: false, actorId: 'e4' },
+  { id: 'n1', kind: 'swap', title: 'Cover request from Nadia', body: 'Nadia needs cover at Marina.', createdAt: ago(3), read: false, actorId: 'e2' },
   { id: 'n2', kind: 'shift-picked', title: 'Open shift claimed', body: 'Emma Wilson picked up the Sunday opening at Marina Café.', createdAt: ago(6), read: false, actorId: 'e6' },
   { id: 'n3', kind: 'roster', title: 'Next week’s roster is live', body: 'The schedule for next week has been published.', createdAt: ago(14), read: false },
   { id: 'n4', kind: 'leave', title: 'Leave approved', body: 'Your personal leave for next Thursday was approved.', createdAt: ago(22), read: true },

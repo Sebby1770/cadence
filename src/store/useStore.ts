@@ -1,3 +1,4 @@
+import { demoExchange, exchangeIssue, exchangeTitles, staleOffer, type ExchangeCommand } from '@/lib/exchange'
 import { changed, decisionIssue, demoLeave, leaveIssue, leaveTitles, type LeaveCommand, type LeaveInput } from '@/lib/leave'
 import { iso } from '@/lib/dates'
 import { coverageIssue, stalePlan, type Assignment } from '@/lib/coverage'
@@ -21,7 +22,7 @@ import { activeEntry, clockFrom, clockLabels, restoreClock, tickEntry, type Cloc
 import { draftIssue } from '@/lib/shiftDraft'
 import { availabilityIssue } from '@/lib/availability'
 import { changeDemoWeek, isRosterMonday, type RosterAction, type RosterChanges } from '@/lib/rosterWeek'
-import { onLeave, pickupIssue, pickupMessages, reviewIssue, type PickupAction, type PickupResult } from '@/lib/pickup'
+import { pickupIssue, pickupMessages, reviewIssue, type PickupAction, type PickupResult } from '@/lib/pickup'
 import { demoSession, saveDemoWorkspace, type DemoWorkspace } from './demoSession'
 import { isSupabaseEnabled } from '@/lib/supabase'
 import {
@@ -33,6 +34,7 @@ import {
   fetchReference,
   commitCoverage,
   manageLeave,
+  manageExchange,
   managePickup,
   recordClockEvent,
   manageRosterWeek,
@@ -116,10 +118,8 @@ interface StoreState {
   applyCoverage: (monday: string, plan: Assignment[]) => Promise<string | null>
   discardDraft: (original: Shift) => Promise<string | null>
   saveDraft: (draft: Shift, original?: Shift) => Promise<string | null>
-  offerShift: (shiftId: string, kind: SwapRequest['kind'], toEmployeeId?: string | null, message?: string) => void
-  respondToSwap: (swapId: string, accept: boolean) => void
-  approveSwap: (swapId: string) => void
-  declineSwap: (swapId: string) => void
+  exchangeSaving: boolean
+  submitExchange: (command: ExchangeCommand) => Promise<string | null>
 
   leaveSaving: boolean
   requestLeave: (input: LeaveInput) => Promise<string | null>
@@ -330,7 +330,7 @@ export const useStore = create<StoreState>()(
         setReferenceData(reference)
         setActiveCompany(company.id)
         set({
-          ...data, companies, leaveSaving: false, applyingCoverage: false, availabilitySaving: false, currentUserId: user.id, activeCompanyId: company.id, hydrated: true, loadError: null,
+          ...data, companies, exchangeSaving: false, leaveSaving: false, applyingCoverage: false, availabilitySaving: false, currentUserId: user.id, activeCompanyId: company.id, hydrated: true, loadError: null,
           timeEntries, clock: clockFrom(activeEntry(timeEntries, user.id)), clockSaving: false,
           clockUnavailable: data.clockUnavailable ?? get().clockUnavailable,
         })
@@ -558,57 +558,43 @@ export const useStore = create<StoreState>()(
           return null
         },
 
-        offerShift: (shiftId, kind, toEmployeeId = null, message) => {
-          const swap: SwapRequest = {
-            id: uid('sw'),
-            shiftId,
-            fromEmployeeId: get().currentUserId,
-            toEmployeeId,
-            kind,
-            status: 'pending',
-            createdAt: new Date().toISOString(),
-            message,
+        exchangeSaving: false,
+        submitExchange: async (command) => {
+          const { activeCompanyId: company, backend, shifts, swaps, leaves, exchangeSaving, hydrated } = get()
+          if (!hydrated || exchangeSaving) return 'Wait for the current changes to finish saving.'
+          const data = { shifts, swaps, leaves, employees: getReferenceData().employees, now: new Date() }
+          const issue = exchangeIssue(data, command)
+          if (issue) return issue
+          const version = workspaceVersion
+          set({ exchangeSaving: true })
+          try {
+            const receipt = backend === 'supabase' ? await manageExchange(company,command) : demoExchange(data,command,company,uid)
+            if (version !== workspaceVersion) return 'Workspace changed.'
+            if (backend === 'supabase') ++refreshVersion
+            const current = get()
+            const changes = new Map(receipt.shifts.map((s) => [s.id, s]))
+            const next = {
+              shifts: current.shifts.map((s) => changes.get(s.id) ?? s),
+              swaps: [...receipt.swaps, ...current.swaps.filter((s) => !receipt.swaps.some((o) => o.id === s.id))],
+              notifications: [receipt.notification, ...current.notifications.filter((n) => n.id !== receipt.notification.id)],
+              audit: [receipt.audit, ...current.audit.filter((a) => a.id !== receipt.audit.id)].slice(0,200),
+            }
+            if (backend === 'mock') saveDemoWorkspace({ ...demoSession.workspaces[company], ...next }, true)
+            set(next)
+            get().addToast({ title: exchangeTitles[command.action], kind: 'success' })
+            return null
+          } catch (err) {
+            if (version !== workspaceVersion) return 'Workspace changed.'
+            if (backend === 'mock') return 'Couldn’t save changes. Check browser storage.'
+            const code = (err as { code?: string })?.code
+            if (code === 'PGRST202' || code === '42883') return 'Apply the shift exchange migration in Supabase first.'
+            await refreshOps()
+            if (code === '40001') return staleOffer
+            if (code === '23P01') return 'These shifts no longer fit both schedules.'
+            return 'Couldn’t confirm this change. Review the latest roster before trying again.'
+          } finally {
+            if (version === workspaceVersion) set({ exchangeSaving: false })
           }
-          set((s) => ({ swaps: [swap, ...s.swaps] }))
-          get().addToast({ title: 'Shift offered', description: kind === 'offer-all' ? 'Offered to all qualified teammates.' : 'Your teammate has been notified.', kind: 'success' })
-          remote.insertSwap(swap)
-          logAudit('swap.offer', 'swap', swap.id, `Offered a shift (${kind.replace('-', ' ')})`)
-        },
-
-        respondToSwap: (swapId, accept) => {
-          const me = get().currentUserId
-          const swap = get().swaps.find((x) => x.id === swapId)
-          const shift = get().shifts.find((s) => s.id === swap?.shiftId)
-          if (!swap || swap.status !== 'pending' || !shift || shift.employeeId !== swap.fromEmployeeId) {
-            get().addToast({ title: 'This offer has changed.', kind: 'error' })
-            return
-          }
-          if (accept && onLeave(shift, me, get().leaves)) {
-            get().addToast({ title: pickupMessages.leave, kind: 'error' })
-            return
-          }
-          const status = accept ? 'approved' : 'declined'
-          set((s) => ({
-            swaps: s.swaps.map((x) => (x.id === swapId ? { ...x, status } : x)),
-            shifts: accept && swap ? s.shifts.map((sh) => (sh.id === swap.shiftId ? { ...sh, employeeId: me, status: 'confirmed' as const } : sh)) : s.shifts,
-          }))
-          get().addToast({ title: accept ? 'Swap accepted' : 'Swap declined', kind: accept ? 'success' : 'info' })
-          remote.updateSwap(swapId, status)
-          if (accept && swap) remote.updateShift(swap.shiftId, { employee_id: me, status: 'confirmed' })
-          logAudit('swap.resolve', 'swap', swapId, `${accept ? 'Accepted' : 'Declined'} a swap`)
-        },
-
-        approveSwap: (swapId) => {
-          set((s) => ({ swaps: s.swaps.map((x) => (x.id === swapId ? { ...x, status: 'approved' } : x)) }))
-          get().addToast({ title: 'Swap approved', kind: 'success' })
-          remote.updateSwap(swapId, 'approved')
-          logAudit('swap.resolve', 'swap', swapId, 'Approved a swap request')
-        },
-        declineSwap: (swapId) => {
-          set((s) => ({ swaps: s.swaps.map((x) => (x.id === swapId ? { ...x, status: 'declined' } : x)) }))
-          get().addToast({ title: 'Swap declined', kind: 'info' })
-          remote.updateSwap(swapId, 'declined')
-          logAudit('swap.resolve', 'swap', swapId, 'Declined a swap request')
         },
 
         saveAvailability: async (value) => {

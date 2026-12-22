@@ -475,3 +475,33 @@ describe('leave decisions', () => {
     expect(state()).toMatchObject({ activeCompanyId: 'East', leaveSaving: false, leaves: [] })
   })
 })
+
+describe('swap persistence', () => {
+  it('rolls back a failed save and restores both new assignments after reload', async () => {
+    const state = (await import('./useStore')).useStore.getState
+    const { exchangePlanner, upcoming } = await import('@/lib/exchange')
+    const { EMPLOYEES } = await import('@/data/mock')
+    await state().hydrate()
+    const { shifts, leaves, swaps, currentUserId: actor } = state()
+    const now = new Date()
+    const give = shifts.find((s) => s.employeeId === actor && upcoming(s,now))!
+    const { shift:take,employee } = exchangePlanner({ shifts,leaves,swaps,now,employees:EMPLOYEES }).matches(give)[0]
+    const offer = { id:'',createdAt:'',kind:'swap' as const,status:'pending' as const,fromEmployeeId:actor,
+      toEmployeeId:employee.id,shiftId:give.id,returnShiftId:take.id,offeredVersion:give.updatedAt,returnVersion:take.updatedAt }
+    expect(await state().submitExchange({ action:'send',actor,offer })).toBeNull()
+    const saved = state().swaps[0]
+    const confirm = () => state().submitExchange({ action:'accept',actor:employee.id,offer:saved })
+    const storage = vi.spyOn(sessionStorage,'setItem').mockImplementation(() => { throw new Error('Full') })
+    expect(await confirm()).toMatch(/storage/)
+    expect(state().shifts).toEqual(shifts)
+    expect(state().swaps[0]).toEqual(saved)
+    storage.mockRestore()
+    expect(await confirm()).toBeNull()
+    vi.resetModules()
+    const reload = (await import('./useStore')).useStore.getState
+    await reload().hydrate()
+    expect(reload().swaps[0].status).toEqual('approved')
+    expect(reload().shifts.find((s) => s.id === give.id)?.employeeId).toBe(employee.id)
+    expect(reload().shifts.find((s) => s.id === take.id)?.employeeId).toBe(actor)
+  })
+})

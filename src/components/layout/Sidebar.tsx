@@ -1,3 +1,5 @@
+import { incomingCount } from '@/lib/exchange'
+import { useNow } from '@/hooks/useNow'
 import { NavLink } from 'react-router-dom'
 import { useStore } from '@/store/useStore'
 import { getEmployee } from '@/data/selectors'
@@ -11,7 +13,8 @@ import { CompanySwitcher } from './CompanySwitcher'
 export function WorkspaceNavigation({ onNavigate }: { onNavigate?: () => void }) {
   const role = useStore((s) => s.role)
   const me = getEmployee(useStore((s) => s.currentUserId))
-  const requests = useStore((s) => s.swaps.filter((x) => x.status === 'pending').length)
+  const now = useNow(60000)
+  const requests = useStore((s) => incomingCount(s.swaps, s.shifts, s.currentUserId, now))
   const messages = useStore((s) => s.threads.reduce((a, t) => a + t.unread, 0))
   const counts = { requests, messages, notifications: 0 }
 

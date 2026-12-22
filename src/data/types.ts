@@ -104,8 +104,11 @@ export interface SwapRequest {
   shiftId: string
   fromEmployeeId: string
   toEmployeeId: string | null
+  returnShiftId?: string
+  offeredVersion?: string
+  returnVersion?: string
   kind: 'swap' | 'offer-all' | 'offer-selected'
-  status: 'pending' | 'approved' | 'declined'
+  status: 'pending' | 'approved' | 'declined' | 'withdrawn' | 'closed'
   createdAt: string
   message?: string
 }

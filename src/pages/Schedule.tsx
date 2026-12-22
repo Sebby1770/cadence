@@ -354,7 +354,7 @@ export default function Schedule() {
           onClose={closeDetail} />
       ) : (
         <ShiftModal shift={selected} onClose={closeDetail} currentUserId={currentUserId}
-          onSwap={() => { setSelected(null); navigate('/swaps') }} />
+          onSwap={() => { setSelected(null); navigate('/swaps?shift=' + encodeURIComponent(selected?.id ?? '')) }} />
       )}
     </PageShell>
   )

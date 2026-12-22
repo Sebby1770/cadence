@@ -1,3 +1,4 @@
+import { incomingCount } from '@/lib/exchange'
 import { useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { ArrowUpRight, ArrowRight, CalendarDays, CalendarPlus, WandSparkles, ChevronLeft, ChevronRight, Clock3, Plus, Repeat2, ShoppingBag } from 'lucide-react'
@@ -24,7 +25,7 @@ export function TeamOverview({ now, greeting }: { now: Date; greeting: string })
   const [creating, setCreating] = useState(false)
   const shifts = useStore((s) => s.shifts)
   const me = useStore((s) => s.currentUserId)
-  const swaps = useStore((s) => s.swaps.filter((r) => r.status === 'pending').length)
+  const swaps = useStore((s) => incomingCount(s.swaps, shifts, me, now))
   const timeOff = useStore((s) => s.leaves.filter((r) => r.employeeId !== s.currentUserId && r.status === 'pending').length)
   const pickups = shifts.filter((s) => s.status === 'pending' && s.employeeId).length
   const today = iso(now)
@@ -140,7 +141,7 @@ export function TeamOverview({ now, greeting }: { now: Date; greeting: string })
           <div className="dash-section-header"><h2>Needs review</h2><span>{pickups + swaps + timeOff}</span></div>
           {[
             { to: '/marketplace?view=review', title: 'Shift pickups', Icon: ShoppingBag, count: pickups, color: 'blue' },
-            { to: '/swaps?tab=incoming', title: 'Shift swaps', Icon: Repeat2, count: swaps, color: 'violet' },
+            { to: '/swaps?tab=incoming', title: 'Offers for you', Icon: Repeat2, count: swaps, color: 'violet' },
             { to: '/leave?tab=team', title: 'Time off', Icon: CalendarPlus, count: timeOff, color: 'orange' },
           ].map(({ to, title, Icon, count, color }) => <Link key={to} to={to} className="dash-action">
             <span className={'dash-action-icon ' + color}><Icon size={20} /></span>

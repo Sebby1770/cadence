@@ -1,3 +1,4 @@
+import { incomingCount } from '@/lib/exchange'
 import { useMemo, useState } from 'react'
 import { TeamOverview } from './TeamOverview'
 import { Link, useSearchParams } from 'react-router-dom'
@@ -226,9 +227,7 @@ export default function Dashboard() {
   const overlap = findDoubleBooks(entries).length > 0
   const weeklyMax = me?.availability.max
   const overMax = weeklyMax !== undefined && entries.reduce((sum, s) => sum + shiftHours(s), 0) > weeklyMax
-  const pendingSwaps = swaps.filter(
-    (s) => s.status === 'pending' && (isManager || s.toEmployeeId === currentUserId),
-  ).length
+  const pendingSwaps = incomingCount(swaps, shifts, currentUserId, now)
   const pendingLeaves = isManager
     ? leaves.filter((l) => l.status === 'pending' && l.employeeId !== currentUserId).length
     : 0

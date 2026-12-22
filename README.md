@@ -15,6 +15,17 @@ npm run dev
 
 Open the address Vite prints, usually http://localhost:5173. Without Supabase credentials, Cadence opens the fictional Cadence Coffee Co. roster. The workspace picker lets you create another sample company. Each company's roster, requests, and running clock are kept separately. Demo edits survive a reload in the same browser tab.
 
+## Trade a shift or ask for cover
+
+![Swap finder comparing paid hours and estimated pay across locations](docs/shift-exchange.webp)
+
+1. Open **Shift swaps** or select your own shift in **Schedule** and choose **Offer / Swap**. Choose a future booking. **Swap shifts** ranks mutually eligible trades by the smallest difference in paid hours. Search by teammate, day or location, or filter to equal hours.
+2. **Find cover** offers one shift to a named teammate or to the first eligible person on the team. The sender keeps the booking until someone accepts. Use **Sent** to withdraw a pending offer.
+3. Review the paid time and estimated pay change before sending. The estimate uses the position rate and deducts unpaid breaks. The confirmation shows scheduled hours for each affected week. Matching also reserves draft and pending pickup hours and checks skills, availability, leave and overlapping shifts at every location.
+4. Use **Demo participant** to try the recipient's inbox. This simulated identity applies only on the swaps page. Accepting updates the shared demo roster immediately and closes competing offers. Neither party needs an extra manager approval. Check **History** to see the outcome.
+
+The participant picker works with fictional data in both demo modes. It does not authenticate users. The dashboard counts direct requests, and the inbox also includes eligible team offers.
+
 ## See the staffing impact of time off
 
 **Staffing outlook** on the team dashboard looks seven days ahead from today. Turn on **Include pending time off** to see which scheduled shifts could lose cover alongside existing openings and pending pickups. Select a day to inspect the shifts and jump to the relevant request or planner. The preview leaves the roster untouched. An overnight shift counts once, on its starting day.
@@ -106,7 +117,9 @@ npm run seed:apply
 
 These commands assume the Data API exposes the public schema and the demo roles have table privileges. Projects configured with explicit API grants need those grants on the demo tables before seeding.
 
-For an existing connected demo, apply pending migrations with `supabase db push`. Apply the [leave management migration](supabase/migrations/20261220000100_leave_management.sql) before using the updated time off screen. Existing demos do not need reseeding. The database checks the roster again and saves the decision, reassignments, notifications and activity together. If a shift has changed, reopen the request and review it again.
+For an existing connected demo, apply pending migrations with `supabase db push`. The [shift exchange migration](supabase/migrations/20261222105641_shift_exchange.sql) is required to send and respond to offers. Previously addressed one-shift proposals become cover requests. Older direct offers with missing recipients close to avoid broadcasting private notes. Existing bookings and historical decisions stay in place.
+
+Apply the [leave management migration](supabase/migrations/20261220000100_leave_management.sql) before using the updated time off screen. Existing demos do not need reseeding. The database checks the roster again and saves the decision, reassignments, notifications and activity together. If a shift has changed, reopen the request and review it again.
 
 The [coverage plan migration](supabase/migrations/20261217000100_coverage_plan.sql) enables publishing a reviewed plan as a single transaction. If any selected shift changed or a person is no longer eligible, the transaction rolls back. Refresh the workspace before building a new plan. The [time entries migration](supabase/migrations/20261214000100_time_entries.sql) enables the shared clock. Finish any old browser-only timers before upgrading a connected demo. They are not imported into the database. Scheduling remains available while the clock migration is pending.
 
@@ -126,7 +139,7 @@ For local Supabase development, `npm run seed:generate` regenerates `supabase/se
 ## Development and verification
 
 ```sh
-npm test         # Staffing, leave, pickup decisions, time tracking, workspace lifecycle
+npm test         # Staffing, swaps, leave, pickup decisions, time tracking, workspace lifecycle
 npm run lint     # TypeScript checks
 npm run build    # Type-check and build the production client
 npm run preview  # Serve the production build

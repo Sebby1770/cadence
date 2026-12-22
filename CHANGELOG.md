@@ -9,6 +9,10 @@ that records every schedule change, swap, leave decision, and workspace event.
 
 ## Unreleased
 
+- Rebuilt Shift swaps with mutual matching, direct and team cover, personal inboxes, withdrawals, and a side-by-side comparison of hours and estimated pay.
+- Added a Supabase transaction for both sides of a trade. It rechecks availability, leave, shift versions and weekly limits before moving assignments and closing competing offers.
+- Added sample lead shifts and a demo participant picker for trying both sides of an exchange. See the [connected demo upgrade notes](README.md#connected-demo-with-supabase).
+
 - Added a seven-day staffing outlook with a switch to preview the impact of pending time off.
 - Rebuilt time off with an interactive calendar, shift previews, withdrawals, and manager review with editable cover suggestions.
 - Added a Supabase transaction for leave and roster changes, and blocked pickups during approved leave. See the [upgrade notes](README.md#connected-demo-with-supabase).

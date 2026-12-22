@@ -18,7 +18,7 @@ export default function Admin() {
   const [tab, setTab] = useState<Tab>('users')
   const [edit, setEdit] = useState<Employee | null>(null)
   const [rates, setRates] = useState<Record<string, number>>(() => Object.fromEntries(POSITIONS.map((p) => [p.id, p.rate])))
-  const [settings, setSettings] = useState({ overtime: 38, rest: 10, autoSwap: true })
+  const [settings, setSettings] = useState({ overtime: 38, rest: 10 })
 
   const audit = useStore((s) => s.audit)
   const week = weekDates(useNow(60_000))
@@ -150,7 +150,7 @@ export default function Admin() {
             <h3 className="mb-4 inline-flex items-center gap-2 font-semibold"><Settings className="h-4 w-4" /> Scheduling rules</h3>
             <NumberRow label="Overtime threshold (hrs/week)" value={settings.overtime} onChange={(v) => setSettings((s) => ({ ...s, overtime: v }))} />
             <NumberRow label="Minimum rest between shifts (hrs)" value={settings.rest} onChange={(v) => setSettings((s) => ({ ...s, rest: v }))} />
-            <ToggleRow label="Auto-approve swaps within rules" on={settings.autoSwap} onClick={() => setSettings((s) => ({ ...s, autoSwap: !s.autoSwap }))} />
+            <p className="text-sm text-muted-foreground">Shift swaps take effect when the recipient accepts and both schedules pass eligibility checks.</p>
             <Button className="mt-4 w-full" onClick={() => addToast({ title: 'Settings saved', kind: 'success' })}>Save settings</Button>
           </Card>
 
@@ -192,17 +192,6 @@ function NumberRow({ label, value, onChange }: { label: string; value: number; o
     <div className="mb-3 flex items-center justify-between gap-3">
       <span className="text-sm text-muted-foreground">{label}</span>
       <input type="number" value={value} onChange={(e) => onChange(+e.target.value)} className="h-9 w-20 rounded-lg border border-border bg-card px-2 text-sm tabular outline-none focus-ring" />
-    </div>
-  )
-}
-
-function ToggleRow({ label, on, onClick }: { label: string; on: boolean; onClick: () => void }) {
-  return (
-    <div className="mb-3 flex items-center justify-between gap-3">
-      <span className="text-sm text-muted-foreground">{label}</span>
-      <button onClick={onClick} className={cn('relative h-6 w-11 shrink-0 rounded-full transition-colors', on ? 'bg-primary' : 'bg-secondary')}>
-        <span className={cn('absolute top-0.5 h-5 w-5 rounded-full bg-white shadow transition-all', on ? 'left-5' : 'left-0.5')} />
-      </button>
     </div>
   )
 }
