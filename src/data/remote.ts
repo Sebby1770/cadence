@@ -1,3 +1,4 @@
+import type { CapacityPlan } from '@/lib/capacity'
 import type { ExchangeCommand, ExchangeReceipt } from '@/lib/exchange'
 import type { LeaveCommand, LeaveReceipt } from '@/lib/leave'
 import type { Assignment } from '@/lib/coverage'
@@ -176,6 +177,17 @@ const toTimeEntry = (row: Record<string, any>): TimeEntry => ({
   id: row.id, employeeId: row.employee_id, locationId: row.location_id, start: row.started_ms,
   end: row.ended_ms, breaks: row.breaks, version: row.version,
 })
+
+export async function commitCapacity(company: string, actor: string, plan: CapacityPlan): Promise<{ shifts: Shift[]; audit: AuditEntry }> {
+  const client = getSupabase()
+  if (!client) throw new Error('Supabase is not configured')
+  const { data,error } = await client.rpc('create_capacity_drafts', {
+    p_company: company, p_actor: actor, p_zone: Intl.DateTimeFormat().resolvedOptions().timeZone, p_plan: plan,
+  })
+  if (error) throw error
+  if (!data?.audit || data.shifts?.length !== plan.drafts.length) throw new Error('Incomplete plan receipt')
+  return { shifts: data.shifts.map(toShift), audit: toAudit(data.audit) }
+}
 
 export async function commitCoverage(company: string, actor: string, monday: string, plan: Assignment[]) {
   const client = getSupabase()

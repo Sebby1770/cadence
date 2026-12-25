@@ -1,3 +1,4 @@
+import { isMatch } from 'date-fns'
 import { useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { ArrowUpRight, ChevronLeft, ChevronRight, Search, Users } from 'lucide-react'
@@ -23,13 +24,17 @@ export default function WhosWorking() {
   const unavailable = useStore((s) => s.clockUnavailable)
   const manager = useStore((s) => s.role !== 'employee')
   const [params] = useSearchParams()
-  const [focus, setFocus] = useState('')
+  const requestedDay = params.get('date') ?? ''
+  const [focus, setFocus] = useState(/^\d{4}-\d{2}-\d{2}$/.test(requestedDay) && isMatch(requestedDay,'yyyy-MM-dd') ? requestedDay : '')
   const [location, setLocation] = useState(LOCATIONS.find((l) => l.id === params.get('location'))?.id ?? '')
   const [search, setSearch] = useState('')
   const [dept, setDept] = useState('')
   const [period, setPeriod] = useState('')
   const [mode, setMode] = useState<Mode>(() => (Object.keys(labels) as Mode[]).find((key) => key === params.get('view')) ?? 'all')
-  const [minute, setMinute] = useState<number | null>(null)
+  const [minute, setMinute] = useState<number | null>(() => {
+    const raw = params.get('minute')
+    return raw && /^\d+$/.test(raw) && +raw < 1440 ? +raw : null
+  })
   const date = focus || iso(now)
   const today = date === iso(now)
   const live = today && !unavailable

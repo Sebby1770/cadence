@@ -15,6 +15,22 @@ npm run dev
 
 Open the address Vite prints, usually http://localhost:5173. Without Supabase credentials, Cadence opens the fictional Cadence Coffee Co. roster. The workspace picker lets you create another sample company. Each company's roster, requests, and running clock are kept separately. Demo edits survive a reload in the same browser tab.
 
+## Explore the city and plan staffing
+
+![Cadence city view with an illustrated map, a selected store and the hourly roster](docs/city-view.webp)
+
+Choose **City view** on the team dashboard or open **Locations**. Select a pin and drag the time slider, or play through the day in half-hour steps. **Now** returns to the live clock. The map is an illustration of a fictional city. Its pins show scheduled headcount, and amber marks a site with unfilled shifts at the selected time. The table samples the start of each hour. Use the arrow keys to move between cells and Enter to select one.
+
+The side panel separates scheduled staff from recorded attendance. Managers can see breaks and clock-ins up to the current time. Overnight shifts appear on both days they touch. Daily labour estimates count paid shifts on their start date. **Timeline** opens the selected location and time in Who’s working.
+
+### Plan staffing at a site
+
+1. Choose **Plan staffing** as a manager. Set a future window of 30 minutes to 12 hours within one day and a minimum of 1–12 people. This target applies to this preview only.
+2. Choose the role for the new drafts. The chart counts scheduled people of any role, then reserves places for open shifts, pending pickups and existing drafts. The planner checks precise start and end times across the whole window. It reports gaps under 30 minutes separately.
+3. Review the proposed shifts and estimated cost at the selected role’s base rate. **Save drafts** opens the filtered daily schedule. Edit breaks, roles and assignments there before publishing. The new drafts are unassigned and initially have no unpaid breaks.
+
+![Preview of staffing needs and estimated labour costs](docs/capacity.webp)
+
 ## Trade a shift or ask for cover
 
 ![Swap finder comparing paid hours and estimated pay across locations](docs/shift-exchange.webp)
@@ -117,7 +133,9 @@ npm run seed:apply
 
 These commands assume the Data API exposes the public schema and the demo roles have table privileges. Projects configured with explicit API grants need those grants on the demo tables before seeding.
 
-For an existing connected demo, apply pending migrations with `supabase db push`. The [shift exchange migration](supabase/migrations/20261222105641_shift_exchange.sql) is required to send and respond to offers. Previously addressed one-shift proposals become cover requests. Older direct offers with missing recipients close to avoid broadcasting private notes. Existing bookings and historical decisions stay in place.
+For an existing connected demo, apply pending migrations with `supabase db push`. The [location capacity migration](supabase/migrations/20261225234016_location_capacity.sql) enables saving staffing plans. It recalculates the gaps and verifies the role rate before creating the reviewed batch in one transaction. Existing workspaces do not need reseeding.
+
+The [shift exchange migration](supabase/migrations/20261222105641_shift_exchange.sql) is required to send and respond to offers. Previously addressed one-shift proposals become cover requests. Older direct offers with missing recipients close to avoid broadcasting private notes. Existing bookings and historical decisions stay in place.
 
 Apply the [leave management migration](supabase/migrations/20261220000100_leave_management.sql) before using the updated time off screen. Existing demos do not need reseeding. The database checks the roster again and saves the decision, reassignments, notifications and activity together. If a shift has changed, reopen the request and review it again.
 

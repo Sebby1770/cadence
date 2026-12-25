@@ -9,6 +9,10 @@ that records every schedule change, swap, leave decision, and workspace event.
 
 ## Unreleased
 
+- Rebuilt Locations with a city map, daily playback, an hourly staffing grid and links to the selected timeline and schedule.
+- Separated scheduled headcount from clock records and corrected overnight coverage. Removed simulated busy periods and inferred manager presence.
+- Added staffing previews with labour estimates and transactional draft creation. Connected demos need the [location capacity migration](README.md#connected-demo-with-supabase).
+
 - Rebuilt Shift swaps with mutual matching, direct and team cover, personal inboxes, withdrawals, and a side-by-side comparison of hours and estimated pay.
 - Added a Supabase transaction for both sides of a trade. It rechecks availability, leave, shift versions and weekly limits before moving assignments and closing competing offers.
 - Added sample lead shifts and a demo participant picker for trying both sides of an exchange. See the [connected demo upgrade notes](README.md#connected-demo-with-supabase).

@@ -1,7 +1,7 @@
 import { incomingCount } from '@/lib/exchange'
 import { useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-import { ArrowUpRight, ArrowRight, CalendarDays, CalendarPlus, WandSparkles, ChevronLeft, ChevronRight, Clock3, Plus, Repeat2, ShoppingBag } from 'lucide-react'
+import { ArrowUpRight, ArrowRight, CalendarDays, CalendarPlus, WandSparkles, ChevronLeft, ChevronRight, Clock3, Plus, Map, Repeat2, ShoppingBag } from 'lucide-react'
 import { Avatar } from '@/components/ui'
 import { StaffingOutlook } from '@/components/schedule/StaffingOutlook'
 import { ShiftEditor } from '@/components/schedule/ShiftEditor'
@@ -64,6 +64,7 @@ export function TeamOverview({ now, greeting }: { now: Date; greeting: string })
       <div className="team-banner-links">
         <Link className="plan-link" to={'/planner?' + new URLSearchParams({ date, location })}><WandSparkles size={17} /> Plan coverage</Link>
         <Link to={url(date)}>View schedule <ArrowRight size={16} /></Link>
+        <Link to={'/locations?' + new URLSearchParams({ date, focus:location })}><Map size={17} /> City view</Link>
         <button onClick={() => setCreating(true)}><Plus size={17} /> New shift</button>
       </div>
     </section>

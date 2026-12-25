@@ -505,3 +505,50 @@ describe('swap persistence', () => {
     expect(reload().shifts.find((s) => s.id === take.id)?.employeeId).toBe(actor)
   })
 })
+
+describe('location staffing', () => {
+  const window = { date:'2030-06-01',start:480,end:720,target:2,drafts:[{start:480,end:720},{start:480,end:720}] }
+
+  it('guards manager access, storage failure, replay and persistence',async () => {
+    const state = (await import('./useStore')).useStore.getState
+    await state().hydrate()
+    const { locations,positions } = (await import('@/data/mock')).getReferenceData()
+    const plan = { ...window,locationId:locations[0].id,positionId:positions[0].id,rate:positions[0].rate }
+    const before = state().shifts.length
+    state().setRole('employee')
+    expect(await state().createCapacity(plan)).toMatch(/Manager/)
+    state().setRole('manager')
+    const storage = vi.spyOn(sessionStorage,'setItem').mockImplementation(() => { throw new Error('Full') })
+    expect(await state().createCapacity(plan)).toMatch(/storage/)
+    expect(state().shifts).toHaveLength(before)
+    storage.mockRestore()
+    expect(await state().createCapacity(plan)).toBeNull()
+    expect(await state().createCapacity(plan)).toMatch(/changed/)
+    vi.resetModules()
+    const reload = (await import('./useStore')).useStore.getState
+    await reload().hydrate()
+    expect(reload().shifts).toHaveLength(before+2)
+    expect(reload().shifts.slice(-2).every((s) => !s.employeeId && s.status==='draft')).toBe(true)
+    expect(reload().audit[0].entityId).toEqual(plan.locationId)
+  })
+
+  it('ignores a late capacity receipt after a workspace switch',async () => {
+    const { state,companyData } = await setupLiveWorkspaces()
+    await state().hydrate()
+    const remote = await import('@/data/remote')
+    const pending = deferred<Awaited<ReturnType<typeof remote.commitCapacity>>>()
+    const request = vi.spyOn(remote,'commitCapacity').mockReturnValue(pending.promise)
+    const { positions,locations } = companyData('North').reference
+    const plan = { ...window,locationId:locations[0].id,positionId:positions[0].id,rate:positions[0].rate }
+    const first = state().createCapacity(plan)
+    expect(await state().createCapacity(plan)).toMatch(/already/)
+    expect(request).toHaveBeenCalledTimes(1)
+    await state().switchCompany('East')
+    pending.resolve({ shifts:companyData('North').shifts,audit:{
+      id:'a',companyId:'North',actorId:null,action:'shift.draft',entity:'location',entityId:plan.locationId,summary:'North',createdAt:'',
+    } })
+    expect(await first).toMatch(/changed/)
+    expect(state()).toMatchObject({ activeCompanyId:'East',creatingCapacity:false,audit:[] })
+    expect(state().shifts).toEqual(companyData('East').shifts)
+  })
+})

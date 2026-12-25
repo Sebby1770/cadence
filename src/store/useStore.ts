@@ -1,3 +1,4 @@
+import { capacityIssue, staleCapacity, type CapacityPlan } from '@/lib/capacity'
 import { demoExchange, exchangeIssue, exchangeTitles, staleOffer, type ExchangeCommand } from '@/lib/exchange'
 import { changed, decisionIssue, demoLeave, leaveIssue, leaveTitles, type LeaveCommand, type LeaveInput } from '@/lib/leave'
 import { iso } from '@/lib/dates'
@@ -32,6 +33,7 @@ import {
   fetchCompanies,
   fetchOperational,
   fetchReference,
+  commitCapacity,
   commitCoverage,
   manageLeave,
   manageExchange,
@@ -114,6 +116,8 @@ interface StoreState {
   pickUpShift: (shiftId: string) => Promise<boolean>
   decidePickup: (shiftId: string, expectedEmployeeId: string, approve: boolean) => Promise<boolean>
   releaseShift: (shiftId: string) => void
+  creatingCapacity: boolean
+  createCapacity: (plan: CapacityPlan) => Promise<string | null>
   applyingCoverage: boolean
   applyCoverage: (monday: string, plan: Assignment[]) => Promise<string | null>
   discardDraft: (original: Shift) => Promise<string | null>
@@ -330,7 +334,7 @@ export const useStore = create<StoreState>()(
         setReferenceData(reference)
         setActiveCompany(company.id)
         set({
-          ...data, companies, exchangeSaving: false, leaveSaving: false, applyingCoverage: false, availabilitySaving: false, currentUserId: user.id, activeCompanyId: company.id, hydrated: true, loadError: null,
+          ...data, companies, creatingCapacity: false, exchangeSaving: false, leaveSaving: false, applyingCoverage: false, availabilitySaving: false, currentUserId: user.id, activeCompanyId: company.id, hydrated: true, loadError: null,
           timeEntries, clock: clockFrom(activeEntry(timeEntries, user.id)), clockSaving: false,
           clockUnavailable: data.clockUnavailable ?? get().clockUnavailable,
         })
@@ -708,6 +712,59 @@ export const useStore = create<StoreState>()(
           set((s) => ({ recognition: [row, ...s.recognition] }))
           get().addToast({ title: 'Recognition posted 🎉', kind: 'success' })
           remote.insertRecognition(row)
+        },
+
+        creatingCapacity: false,
+        createCapacity: async (plan) => {
+          const { activeCompanyId: company, currentUserId: actor, role, hydrated, backend, shifts, creatingCapacity } = get()
+          const { locations, positions } = getReferenceData()
+          const site = locations.find((l) => l.id === plan.locationId)
+          const job = positions.find((p) => p.id === plan.positionId)
+          const manager = getEmployee(actor)
+          if (!hydrated || !manager || role === 'employee' || manager.role === 'employee') return 'Manager access required.'
+          if (creatingCapacity) return 'A plan is already saving.'
+          if (!site || !job || job.rate !== plan.rate) return staleCapacity
+          const issue = capacityIssue(plan,shifts,new Date())
+          if (issue) return issue
+          const version = workspaceVersion
+          set({ creatingCapacity:true })
+          try {
+            let result: Awaited<ReturnType<typeof commitCapacity>>
+            if (backend === 'supabase') {
+              result = await commitCapacity(company,actor,plan)
+              if (version !== workspaceVersion) return 'Workspace changed.'
+              ++refreshVersion
+            } else {
+              const count = plan.drafts.length
+              result = {
+                shifts: plan.drafts.map(({ start,end }) => ({
+                  id:uid('s'), updatedAt:uid('revision'), date:plan.date, start,end, breakMin:0,
+                  employeeId:null, status:'draft', locationId:site.id, positionId:job.id, departmentId:job.departmentId, requiredSkills:[],
+                })),
+                audit:{ id:uid('au'), companyId:company, actorId:actor, action:'shift.draft', entity:'location', entityId:site.id,
+                  createdAt:new Date().toISOString(), summary: site.name + ' · ' + plan.date + ' · Added ' + count +
+                    (count === 1 ? ' draft shift' : ' draft shifts') + ' for a target of ' + plan.target + '.' },
+              }
+            }
+            const ids = new Set(result.shifts.map((s) => s.id))
+            const next = {
+              shifts:[...get().shifts.filter((s) => !ids.has(s.id)),...result.shifts],
+              audit:[result.audit,...get().audit.filter((a) => a.id !== result.audit.id)].slice(0,200),
+            }
+            if (backend === 'mock') saveDemoWorkspace({ ...demoSession.workspaces[company], ...next },true)
+            set(next)
+            get().addToast({ title:'Drafts saved', description:result.audit.summary, kind:'success' })
+            return null
+          } catch (error) {
+            if (version !== workspaceVersion) return 'Workspace changed.'
+            if (backend === 'mock') return 'Unable to save drafts. Check browser storage.'
+            const code = (error as {code?:string}).code
+            if (code === 'PGRST202' || code === '42883') return 'Apply the location capacity migration in Supabase first.'
+            await refreshOps()
+            return code === '40001' ? staleCapacity : 'Couldn’t confirm the drafts. Check the schedule before retrying.'
+          } finally {
+            if (version === workspaceVersion) set({ creatingCapacity:false })
+          }
         },
 
         applyingCoverage: false,
