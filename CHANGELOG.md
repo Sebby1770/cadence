@@ -9,6 +9,10 @@ that records every schedule change, swap, leave decision, and workspace event.
 
 ## Unreleased
 
+- Added [Week builder](README.md#build-a-weekly-roster) with reusable patterns, imports from Schedule, daily staffing targets and a labour budget preview.
+- Added assignment suggestions with skill checks, unfilled shift explanations and manual review. The new Supabase migration saves all drafts and one activity entry in a single transaction.
+- Renamed the drag-and-drop mode in Schedule to **Move shifts**.
+
 - Rebuilt Locations with a city map, daily playback, an hourly staffing grid and links to the selected timeline and schedule.
 - Separated scheduled headcount from clock records and corrected overnight coverage. Removed simulated busy periods and inferred manager presence.
 - Added staffing previews with labour estimates and transactional draft creation. Connected demos need the [location capacity migration](README.md#connected-demo-with-supabase).

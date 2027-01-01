@@ -552,3 +552,59 @@ describe('location staffing', () => {
     expect(state().shifts).toEqual(companyData('East').shifts)
   })
 })
+
+describe('weekly roster builder', () => {
+  async function sampleBatch() {
+    const { positions, locations, employees } = (await import('@/data/mock')).getReferenceData()
+    const { expandWeek } = await import('@/lib/weekBuilder')
+    const monday = '2030-06-03'
+    const locationId = locations[0].id
+    const { rows } = expandWeek({
+      monday, locationId, positions, employees, shifts: [], leaves: [], now: new Date(),
+    }, [{ positionId: positions[0].id, start: 480, end: 750, breakMin: 30, counts: [2,0,0,0,1,0,0] }])
+    return { monday, locationId, rows }
+  }
+
+  it('stores the entire week and one receipt together, rejecting replay and employee access', async () => {
+    const state = (await import('./useStore')).useStore.getState
+    await state().hydrate()
+    const batch = await sampleBatch()
+    const { shifts, audit } = state()
+    state().setRole('employee')
+    expect(await state().createCapacity(batch)).toMatch(/Manager/)
+    state().setRole('manager')
+    const storage = vi.spyOn(sessionStorage, 'setItem').mockImplementation(() => { throw new Error('Full') })
+    expect(await state().createCapacity(batch)).toMatch(/storage/)
+    expect(state()).toMatchObject({ shifts, audit, creatingCapacity: false })
+    storage.mockRestore()
+    expect(await state().createCapacity(batch)).toBeNull()
+    expect(await state().createCapacity(batch)).toMatch(/changed/)
+    vi.resetModules()
+    const reload = (await import('./useStore')).useStore.getState
+    await reload().hydrate()
+    expect(reload().shifts).toHaveLength(shifts.length + 3)
+    expect(reload().shifts.slice(-3).every((s) => s.status === 'draft' && s.breakMin === 30)).toBe(true)
+    expect(reload().audit).toHaveLength(audit.length + 1)
+    expect(reload().audit[0].entityId).toBe(batch.monday)
+  })
+
+  it('prevents parallel saves and isolates a late receipt after a workspace switch', async () => {
+    const { state, companyData } = await setupLiveWorkspaces()
+    await state().hydrate()
+    const remote = await import('@/data/remote')
+    const pending = deferred<Awaited<ReturnType<typeof remote.commitBuilder>>>()
+    const request = vi.spyOn(remote, 'commitBuilder').mockReturnValue(pending.promise)
+    const batch = await sampleBatch()
+    const first = state().createCapacity(batch)
+    expect(await state().createCapacity(batch)).toMatch(/already/)
+    expect(request).toHaveBeenCalledTimes(1)
+    await state().switchCompany('East')
+    pending.resolve({ shifts: batch.rows, audit: {
+      id: 'a', companyId: 'North', actorId: null, action: 'shift.draft', entity: 'roster',
+      entityId: batch.monday, summary: 'North', createdAt: '',
+    } })
+    expect(await first).toMatch(/changed/)
+    expect(state()).toMatchObject({ activeCompanyId: 'East', creatingCapacity: false, audit: [] })
+    expect(state().shifts).toEqual(companyData('East').shifts)
+  })
+})

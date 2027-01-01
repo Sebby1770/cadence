@@ -1,6 +1,7 @@
 import {
   LayoutDashboard,
   CalendarDays,
+  CalendarRange,
   WandSparkles,
   Store,
   Users,
@@ -42,6 +43,7 @@ export const NAV: NavGroup[] = [
     items: [
       { to: '/', label: 'Dashboard', icon: LayoutDashboard, bottom: true },
       { to: '/schedule', label: 'Schedule', icon: CalendarDays, bottom: true },
+      { to: '/builder', label: 'Week builder', icon: CalendarRange, roles: ['manager', 'admin'] },
       { to: '/planner', label: 'Coverage planner', icon: WandSparkles, roles: ['manager', 'admin'] },
       { to: '/marketplace', label: 'Marketplace', icon: Store, bottom: true },
       { to: '/swaps', label: 'Shift swaps', icon: Repeat2, badgeKey: 'requests' },

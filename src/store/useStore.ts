@@ -1,3 +1,4 @@
+import { refreshWeek, weekIssue, type WeekBatch } from '@/lib/weekBuilder'
 import { capacityIssue, staleCapacity, type CapacityPlan } from '@/lib/capacity'
 import { demoExchange, exchangeIssue, exchangeTitles, staleOffer, type ExchangeCommand } from '@/lib/exchange'
 import { changed, decisionIssue, demoLeave, leaveIssue, leaveTitles, type LeaveCommand, type LeaveInput } from '@/lib/leave'
@@ -34,6 +35,7 @@ import {
   fetchOperational,
   fetchReference,
   commitCapacity,
+  commitBuilder,
   commitCoverage,
   manageLeave,
   manageExchange,
@@ -117,7 +119,7 @@ interface StoreState {
   decidePickup: (shiftId: string, expectedEmployeeId: string, approve: boolean) => Promise<boolean>
   releaseShift: (shiftId: string) => void
   creatingCapacity: boolean
-  createCapacity: (plan: CapacityPlan) => Promise<string | null>
+  createCapacity: (plan: CapacityPlan | WeekBatch) => Promise<string | null>
   applyingCoverage: boolean
   applyCoverage: (monday: string, plan: Assignment[]) => Promise<string | null>
   discardDraft: (original: Shift) => Promise<string | null>
@@ -719,27 +721,42 @@ export const useStore = create<StoreState>()(
           const { activeCompanyId: company, currentUserId: actor, role, hydrated, backend, shifts, creatingCapacity } = get()
           const { locations, positions } = getReferenceData()
           const site = locations.find((l) => l.id === plan.locationId)
-          const job = positions.find((p) => p.id === plan.positionId)
+          const weekly = 'rows' in plan
+          const job = weekly ? null : positions.find((p) => p.id === plan.positionId)
           const manager = getEmployee(actor)
           if (!hydrated || !manager || role === 'employee' || manager.role === 'employee') return 'Manager access required.'
           if (creatingCapacity) return 'A plan is already saving.'
-          if (!site || !job || job.rate !== plan.rate) return staleCapacity
-          const issue = capacityIssue(plan,shifts,new Date())
+          if (!site || (!weekly && (!job || job.rate !== plan.rate))) return staleCapacity
+          const issue = weekly ? weekIssue({
+            positions,employees:getReferenceData().employees,shifts,leaves:get().leaves,
+            locationId:site.id,monday:plan.monday,now:new Date(),
+          },plan.rows) : capacityIssue(plan,shifts,new Date())
           if (issue) return issue
           const version = workspaceVersion
           set({ creatingCapacity:true })
           try {
             let result: Awaited<ReturnType<typeof commitCapacity>>
             if (backend === 'supabase') {
-              result = await commitCapacity(company,actor,plan)
+              result = weekly ? await commitBuilder(company,actor,plan) : await commitCapacity(company,actor,plan)
               if (version !== workspaceVersion) return 'Workspace changed.'
               ++refreshVersion
+            } else if (weekly) {
+              const count = plan.rows.length
+              result = {
+                shifts:plan.rows.map(({ date,start,end,breakMin,employeeId,positionId,departmentId,requiredSkills }) => ({
+                  id:uid('s'),updatedAt:uid('revision'),locationId:site.id,date,start,end,breakMin,
+                  employeeId,positionId,departmentId,requiredSkills,status:'draft',
+                })),
+                audit:{ id:uid('au'),companyId:company,actorId:actor,action:'shift.draft',entity:'roster',entityId:plan.monday,
+                  createdAt:new Date().toISOString(),summary:site.name + ' · Added ' + count +
+                    (count === 1 ? ' draft shift' : ' draft shifts') + ' for the week of ' + plan.monday + '.' },
+              }
             } else {
               const count = plan.drafts.length
               result = {
                 shifts: plan.drafts.map(({ start,end }) => ({
                   id:uid('s'), updatedAt:uid('revision'), date:plan.date, start,end, breakMin:0,
-                  employeeId:null, status:'draft', locationId:site.id, positionId:job.id, departmentId:job.departmentId, requiredSkills:[],
+                  employeeId:null, status:'draft', locationId:site.id, positionId:job!.id, departmentId:job!.departmentId, requiredSkills:[],
                 })),
                 audit:{ id:uid('au'), companyId:company, actorId:actor, action:'shift.draft', entity:'location', entityId:site.id,
                   createdAt:new Date().toISOString(), summary: site.name + ' · ' + plan.date + ' · Added ' + count +
@@ -759,8 +776,9 @@ export const useStore = create<StoreState>()(
             if (version !== workspaceVersion) return 'Workspace changed.'
             if (backend === 'mock') return 'Unable to save drafts. Check browser storage.'
             const code = (error as {code?:string}).code
-            if (code === 'PGRST202' || code === '42883') return 'Apply the location capacity migration in Supabase first.'
+            if (code === 'PGRST202' || code === '42883') return weekly ? 'Apply the weekly builder migration in Supabase first.' : 'Apply the location capacity migration in Supabase first.'
             await refreshOps()
+            if (weekly && (code === '40001' || code === '23P01')) return refreshWeek
             return code === '40001' ? staleCapacity : 'Couldn’t confirm the drafts. Check the schedule before retrying.'
           } finally {
             if (version === workspaceVersion) set({ creatingCapacity:false })

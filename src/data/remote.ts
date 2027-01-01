@@ -1,3 +1,4 @@
+import type { WeekBatch } from '@/lib/weekBuilder'
 import type { CapacityPlan } from '@/lib/capacity'
 import type { ExchangeCommand, ExchangeReceipt } from '@/lib/exchange'
 import type { LeaveCommand, LeaveReceipt } from '@/lib/leave'
@@ -177,6 +178,22 @@ const toTimeEntry = (row: Record<string, any>): TimeEntry => ({
   id: row.id, employeeId: row.employee_id, locationId: row.location_id, start: row.started_ms,
   end: row.ended_ms, breaks: row.breaks, version: row.version,
 })
+
+export async function commitBuilder(company: string, actor: string, plan: WeekBatch): Promise<{ shifts: Shift[]; audit: AuditEntry }> {
+  const client = getSupabase()
+  if (!client) throw new Error('Supabase is not configured')
+  const { data,error } = await client.rpc('build_roster_week', {
+    p_company:company, p_actor:actor, p_zone:Intl.DateTimeFormat().resolvedOptions().timeZone,
+    p_week:plan.monday, p_site:plan.locationId,
+    p_rows:plan.rows.map((row) => ({
+      day:row.date,role_id:row.positionId,employee:row.employeeId,a:row.start,b:row.end,
+      rest:row.breakMin ?? 0,ordinal:row.ordinal,rate:row.rate,skills:row.requiredSkills,
+    })),
+  })
+  if (error) throw error
+  if (!data?.audit || data.shifts?.length !== plan.rows.length) throw new Error('Incomplete draft receipt')
+  return { shifts:data.shifts.map(toShift),audit:toAudit(data.audit) }
+}
 
 export async function commitCapacity(company: string, actor: string, plan: CapacityPlan): Promise<{ shifts: Shift[]; audit: AuditEntry }> {
   const client = getSupabase()

@@ -6,7 +6,7 @@ import {
   pointerWithin, type DragEndEvent,
 } from '@dnd-kit/core'
 import {
-  ArrowRight, CalendarDays, ChevronDown, ChevronLeft, ChevronRight, Clock, Copy,
+  ArrowRight, CalendarRange, CalendarDays, ChevronDown, ChevronLeft, ChevronRight, Clock, Copy,
   Plus, GripVertical, Rows3, Search, Send, SlidersHorizontal, Users, Wand2,
 } from 'lucide-react'
 import { ShiftEditor } from '@/components/schedule/ShiftEditor'
@@ -235,11 +235,14 @@ export default function Schedule() {
               Manage week <ChevronDown size={16} />
             </button>
             <div className={cn('flex-wrap items-center gap-2 sm:ml-auto sm:flex', showActions ? 'flex' : 'hidden')}>
+              <Button variant="outline" onClick={() => navigate('/builder?' + new URLSearchParams({ date, location }))}>
+                <CalendarRange size={16} /> Week builder
+              </Button>
               <Button variant="outline" onClick={() => navigate('/planner?' + new URLSearchParams({ date, location }))}>
                 <Users size={16} /> Fill openings
               </Button>
               <Button variant={builder ? 'primary' : 'outline'} aria-pressed={builder} onClick={() => setBuilding(!building)}>
-                <Wand2 size={16} /> Builder
+                <Wand2 size={16} /> Move shifts
               </Button>
               <Button variant="outline" disabled={Boolean(weekAction)} onClick={() => updateWeek('copy')}>
                 <Copy size={16} /> {weekAction === 'copy' ? 'Copying…' : 'Copy last week'}

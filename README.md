@@ -15,6 +15,19 @@ npm run dev
 
 Open the address Vite prints, usually http://localhost:5173. Without Supabase credentials, Cadence opens the fictional Cadence Coffee Co. roster. The workspace picker lets you create another sample company. Each company's roster, requests, and running clock are kept separately. Demo edits survive a reload in the same browser tab.
 
+## Build a weekly roster
+
+![Week builder with a role grid, day-by-day headcounts and estimated labour cost](docs/week-builder.webp)
+
+1. Open **Week builder** as a manager or admin. Starting from **Schedule** keeps the selected week and location. Starting from the sidebar looks for an empty week in the next six weeks.
+2. Set a headcount for each day. Select a role to edit times, breaks and required skills. For overnight work, choose an end time earlier than the start. **Save pattern** keeps the grid in this browser for this workspace.
+3. To start from a real roster, choose **From schedule** and pick a location and week. The preview includes drafts. It combines all skill requirements for the same role and hours into one editable list. If breaks differ for the same role and hours, enter the pattern manually. Names and notes stay on the original roster.
+4. Check the estimated hours and cost of the new drafts. Estimates use role base rates and subtract unpaid breaks, including for unassigned shifts. An optional budget warns when you go over. It does not block saving.
+5. Select **Review assignments**. Suggestions start with shifts that have the fewest eligible staff. They check roles, skills, working hours, pending and approved time off, overlaps and weekly limits across locations. Choose **Best fit** or **Fewest hours** before reviewing. Change a suggestion or leave the draft unassigned.
+6. **Save drafts** opens a confirmation. After saving, review the drafts in Schedule. Publishing is a separate action that confirms assigned drafts and makes unassigned drafts available in the marketplace.
+
+The builder accepts up to 20 rows, 12 staff per cell and 140 new drafts per save. It skips past starts and counts existing shifts with the same date, location, role and times toward the target regardless of assignment, break or status. Lowering a target never removes an existing shift. In Schedule, **Move shifts** enables drag and drop and **Copy last week** fills missing slots directly.
+
 ## Explore the city and plan staffing
 
 ![Cadence city view with an illustrated map, a selected store and the hourly roster](docs/city-view.webp)
@@ -108,10 +121,6 @@ Local demos keep time entries in the current browser tab. Connected demos use da
 
 Cadence checks assignment conflicts across midnight. Shifts that touch at their endpoints can both be worked. Roster dates and minutes represent local wall time. Connected pickup requests use the browser's IANA time zone to compare the scheduled start with the database clock.
 
-## Build a weekly roster
-
-In the Manager or Admin view, open **Schedule** and select a week. Copying the previous week fills missing slots with drafts and preserves the shifts already on that week’s roster. Publishing confirms assigned drafts and makes unassigned drafts available in the marketplace. Each action reports how many shifts changed. In **Builder**, drag a shift to another day or open it and choose a different day.
-
 ## Connected demo with Supabase
 
 Use a dedicated Supabase demo project with fictional data. The included database policies grant anonymous clients shared read and write access. The workspace picker, invite codes, and role switcher simulate membership and roles. A deployment for real employees needs authenticated users and membership-based database policies.
@@ -133,7 +142,9 @@ npm run seed:apply
 
 These commands assume the Data API exposes the public schema and the demo roles have table privileges. Projects configured with explicit API grants need those grants on the demo tables before seeding.
 
-For an existing connected demo, apply pending migrations with `supabase db push`. The [location capacity migration](supabase/migrations/20261225234016_location_capacity.sql) enables saving staffing plans. It recalculates the gaps and verifies the role rate before creating the reviewed batch in one transaction. Existing workspaces do not need reseeding.
+For an existing connected demo, apply pending migrations with `supabase db push`. The [weekly builder migration](supabase/migrations/20270101015404_weekly_builder.sql) enables saving weekly batches. It checks the latest staffing counts, rates and assignments before committing the drafts and activity entry together. No reseed is needed.
+
+The [location capacity migration](supabase/migrations/20261225234016_location_capacity.sql) enables saving staffing plans. It recalculates the gaps and verifies the role rate before creating the reviewed batch in one transaction. Existing workspaces do not need reseeding.
 
 The [shift exchange migration](supabase/migrations/20261222105641_shift_exchange.sql) is required to send and respond to offers. Previously addressed one-shift proposals become cover requests. Older direct offers with missing recipients close to avoid broadcasting private notes. Existing bookings and historical decisions stay in place.
 

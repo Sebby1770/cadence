@@ -3,6 +3,7 @@ import { Routes, Route } from 'react-router-dom'
 import { AppShell } from '@/components/layout/AppShell'
 import Dashboard from '@/pages/Dashboard'
 
+const WeekBuilder = lazy(() => import('@/pages/WeekBuilder'))
 const Planner = lazy(() => import('@/pages/Planner'))
 const Schedule = lazy(() => import('@/pages/Schedule'))
 const Marketplace = lazy(() => import('@/pages/Marketplace'))
@@ -27,6 +28,7 @@ export default function App() {
     <Routes>
       <Route element={<AppShell />}>
         <Route path="/" element={<Dashboard />} />
+        <Route path="/builder" element={<WeekBuilder />} />
         <Route path="/planner" element={<Planner />} />
         <Route path="/schedule" element={<Schedule />} />
         <Route path="/marketplace" element={<Marketplace />} />

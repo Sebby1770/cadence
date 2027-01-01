@@ -24,7 +24,7 @@ const DEPT_BG: Record<DeptKey, string> = {
 export const deptBg = (dept: DeptKey) => DEPT_BG[dept]
 
 /** Calendar shorthand retains the meridiem and overnight indicator. */
-export function shiftRange(shift: Shift) {
+export function shiftRange(shift: Pick<Shift,'start' | 'end'>) {
   const short = (minute: number) => minutesToLabel(minute).replace(':00', '').replace(' ', '').toLowerCase()
   const days = Math.floor(shift.end / 1440)
   return `${short(shift.start)} – ${short(shift.end)}${days ? ` +${days}d` : ''}`

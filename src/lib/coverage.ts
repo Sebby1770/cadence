@@ -49,7 +49,7 @@ export function coverageIndex(data: Omit<PlanningData, 'now'>) {
   }
   for (const shift of data.shifts) if (shift.employeeId) reserve(shift, shift.employeeId)
 
-  function options(shift: Shift, priority: Priority, plan: Assignment[] = []) {
+  function options(shift: Shift, priority: Priority, plan: Assignment[] = [], exactRole = false) {
     const last = new Date(Date.parse(shift.date) + (shift.end - 1) * 60000).toISOString().slice(0, 10)
     const blocked = new Map<string, number>()
     function reject(reason: string) {
@@ -59,7 +59,7 @@ export function coverageIndex(data: Omit<PlanningData, 'now'>) {
     const people = data.employees.flatMap((employee) => {
       const { id, availability: a } = employee
       const sameRole = employee.positionId === shift.positionId
-      if (!sameRole && employee.departmentId !== shift.departmentId) return []
+      if (!sameRole && (exactRole || employee.departmentId !== shift.departmentId)) return []
       if (!shift.requiredSkills.every((skill) => employee.skills.includes(skill))) return reject('Missing skills')
       if (data.leaves.some((l) => l.employeeId === id && l.status === 'approved' && l.start <= last && l.end >= shift.date)) return reject('On leave')
       if (availabilityBlock(shift, employee)) return reject('Unavailable')
